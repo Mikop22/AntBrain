@@ -3,7 +3,7 @@
 
 ![Ant foraging around pillars, finding food and returning home](docs/assets/homing-demo.gif)
 
-[Arena overview](docs/assets/arena.png) · [Trajectory example](docs/assets/trajectory.png) · [Architecture](docs/ARCHITECTURE.md) · [Research roadmap](docs/RESEARCH.md) · [Level 1 visual models](docs/level1/README.md) · [Foraging showcase](docs/SHOWCASE.md)
+[Arena overview](docs/assets/arena.png) · [Trajectory example](docs/assets/trajectory.png)
 
 ## Quick start
 
