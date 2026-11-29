@@ -8,16 +8,24 @@ transitions and handoff events without exposing true coordinates.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from math import atan2, hypot, pi
 
 import numpy as np
 
+from ..level2 import controllers as _level2_controllers
 from ..level2.controllers import klinotaxis_home, probe4_home
 from ..navigation import AgentInterface, ImageScorer
 from ..simulation import Motion, Observation
 
-VALID_CONTROLLERS = ("probe4", "klinotaxis")
-HANDOFF_TRIGGERS = ("none", "immediate", "odometry_radius", "visual_familiarity")
+VALID_CONTROLLERS = ("probe4", "klinotaxis", "tropotaxis", "simplex", "vector")
+HANDOFF_TRIGGERS = (
+    "none",
+    "immediate",
+    "odometry_radius",
+    "visual_familiarity",
+    "breadcrumb_chain",
+)
 
 
 class _CoarseStepCapReached(Exception):
@@ -101,7 +109,7 @@ def _run_visual_controller(
             step_distance=step_distance,
             match_threshold=match_threshold,
         )
-    else:
+    elif controller == "klinotaxis":
         klino_step = step_distance * 0.5 if abs(step_distance - 0.15) < 1e-12 else step_distance
         result = klinotaxis_home(
             agent,
@@ -110,6 +118,35 @@ def _run_visual_controller(
             step_distance=klino_step,
             match_threshold=match_threshold,
         )
+    elif controller == "tropotaxis":
+        tropo_fn = getattr(_level2_controllers, "tropotaxis_home", probe4_home)
+        result = tropo_fn(
+            agent,
+            reference_rgb,
+            scorer=scorer,
+            step_distance=step_distance,
+            match_threshold=match_threshold,
+        )
+    elif controller == "simplex":
+        simplex_fn = getattr(_level2_controllers, "simplex_home", probe4_home)
+        result = simplex_fn(
+            agent,
+            reference_rgb,
+            scorer=scorer,
+            step_distance=step_distance,
+            match_threshold=match_threshold,
+        )
+    elif controller == "vector":
+        vector_fn = getattr(_level2_controllers, "vector_home", probe4_home)
+        result = vector_fn(
+            agent,
+            reference_rgb,
+            scorer=scorer,
+            step_distance=step_distance,
+            match_threshold=match_threshold,
+        )
+    else:
+        raise ValueError(f"controller must be one of {VALID_CONTROLLERS}, got {controller!r}")
     return str(result["stop_reason"]) if isinstance(result, dict) else str(result)
 
 
@@ -123,8 +160,9 @@ def _result_dict(
     coarse_steps: int = 0,
     fine_steps: int = 0,
     coarse_switch_reason: str | None = None,
+    breadcrumbs_stored: int | None = None,
 ) -> dict:
-    return {
+    res = {
         "stop_reason": stop_reason,
         "handoff_trigger": handoff_trigger,
         "handoff_odom_radius": handoff_odom_radius,
@@ -134,6 +172,9 @@ def _result_dict(
         "fine_steps": int(fine_steps),
         "coarse_switch_reason": coarse_switch_reason,
     }
+    if breadcrumbs_stored is not None:
+        res["breadcrumbs_stored"] = int(breadcrumbs_stored)
+    return res
 
 
 def _odometry_approach(
@@ -428,4 +469,250 @@ def coarse_to_fine_return(
         coarse_steps=coarse_steps,
         fine_steps=fine_steps,
         coarse_switch_reason=coarse_reason,
+    )
+
+
+def breadcrumb_return(
+    agent: AgentInterface,
+    breadcrumbs: Sequence[tuple[tuple[float, float], np.ndarray]],
+    *,
+    scorer: ImageScorer,
+    familiar_threshold: float,
+    handoff_radius: float = 0.30,
+    controller: str = "probe4",
+    step_distance: float = 0.15,
+    waypoint_max_steps: int = 24,
+    match_threshold: float = 0.0,
+) -> dict:
+    """Multi-snapshot breadcrumb / route-following homing back along stored route snapshots."""
+    _validate_controller(controller)
+    _validate_positive(step_distance, "step_distance")
+    _validate_nonnegative(familiar_threshold, "familiar_threshold")
+    _validate_nonnegative(handoff_radius, "handoff_radius")
+    _validate_nonnegative(match_threshold, "match_threshold")
+    if isinstance(waypoint_max_steps, bool) or not isinstance(waypoint_max_steps, int):
+        raise TypeError("waypoint_max_steps must be an integer")
+    if waypoint_max_steps < 1:
+        raise ValueError("waypoint_max_steps must be at least 1")
+    if not breadcrumbs:
+        raise ValueError("breadcrumbs must contain at least the home snapshot at index 0")
+
+    crumb_list = [((float(pos[0]), float(pos[1])), rgb) for pos, rgb in breadcrumbs]
+    num_crumbs = len(crumb_list)
+    home_rgb = crumb_list[0][1]
+
+    odom_steps = 0
+    coarse_steps = 0
+    odom_offset_x = 0.0
+    odom_offset_y = 0.0
+    current_target = num_crumbs - 1
+    handoff_trigger = "odometry_radius"
+    handoff_r_hat: float | None = None
+
+    def _anchor_and_advance(target_idx: int, *, trigger: str) -> str | None:
+        nonlocal coarse_steps, odom_offset_x, odom_offset_y, current_target
+        target_pos, target_rgb = crumb_list[target_idx]
+        pre_obs = agent.observe()
+        pre_score = float(scorer(pre_obs.rgb, target_rgb))
+        _mark_event(
+            agent,
+            "breadcrumb_event",
+            {
+                "waypoint_index": int(target_idx),
+                "trigger": trigger,
+                "odom_x": float(pre_obs.odometry.x + odom_offset_x),
+                "odom_y": float(pre_obs.odometry.y + odom_offset_y),
+            },
+        )
+        _set_phase(agent, "coarse_homing")
+        wp_tracker = _ActionTracker(agent, max_steps=waypoint_max_steps)
+        wp_match = max(match_threshold, familiar_threshold * 0.35)
+        try:
+            wp_reason = _run_visual_controller(
+                wp_tracker,
+                target_rgb,
+                scorer=scorer,
+                controller=controller,
+                step_distance=step_distance,
+                match_threshold=wp_match,
+            )
+        except _CoarseStepCapReached:
+            wp_reason = "max_waypoint_steps"
+        coarse_steps += wp_tracker.steps
+        if wp_reason in {"invalid_visual_score", "probe_recovery_blocked", "blocked"}:
+            return wp_reason
+        anchored_obs = agent.observe()
+        post_score = float(scorer(anchored_obs.rgb, target_rgb))
+        if (
+            np.isfinite(post_score)
+            and post_score < pre_score - 1e-6
+            and (familiar_threshold <= 0.0 or post_score <= familiar_threshold * 0.70)
+        ):
+            odom_offset_x = target_pos[0] - anchored_obs.odometry.x
+            odom_offset_y = target_pos[1] - anchored_obs.odometry.y
+        current_target = target_idx - 1
+        _set_phase(agent, "odometry_return")
+        return None
+
+    _set_phase(agent, "odometry_return")
+    visited_waypoints: set[int] = set()
+    while True:
+        obs = agent.observe()
+        eff_x = obs.odometry.x + odom_offset_x
+        eff_y = obs.odometry.y + odom_offset_y
+        r_hat = hypot(eff_x, eff_y)
+
+        home_score = float(scorer(obs.rgb, home_rgb))
+        if not np.isfinite(home_score):
+            return _result_dict(
+                stop_reason="invalid_visual_score",
+                handoff_trigger="none",
+                handoff_odom_radius=None,
+                odom_steps=odom_steps,
+                visual_steps=coarse_steps,
+                coarse_steps=coarse_steps,
+                fine_steps=0,
+                breadcrumbs_stored=num_crumbs,
+            )
+
+        if familiar_threshold > 0.0 and home_score <= familiar_threshold and r_hat <= 1.25:
+            handoff_trigger = "visual_familiarity"
+            handoff_r_hat = float(r_hat)
+            break
+
+        if r_hat <= handoff_radius:
+            # At dead-reckoned arrival, check if drift left us closer to an intermediate breadcrumb
+            if familiar_threshold > 0.0 and home_score > familiar_threshold and current_target >= 1:
+                best_j: int | None = None
+                best_wp_score = home_score - 0.03
+                for j in range(1, current_target + 1):
+                    if j in visited_waypoints:
+                        continue
+                    _, wp_rgb = crumb_list[j]
+                    wp_s = float(scorer(obs.rgb, wp_rgb))
+                    if not np.isfinite(wp_s):
+                        return _result_dict(
+                            stop_reason="invalid_visual_score",
+                            handoff_trigger="none",
+                            handoff_odom_radius=None,
+                            odom_steps=odom_steps,
+                            visual_steps=coarse_steps,
+                            coarse_steps=coarse_steps,
+                            fine_steps=0,
+                            breadcrumbs_stored=num_crumbs,
+                        )
+                    if wp_s < best_wp_score and wp_s <= familiar_threshold * 1.05:
+                        best_wp_score = wp_s
+                        best_j = j
+                if best_j is not None:
+                    visited_waypoints.add(best_j)
+                    err = _anchor_and_advance(best_j, trigger="drift_recovery")
+                    if err is not None:
+                        return _result_dict(
+                            stop_reason=err,
+                            handoff_trigger="none",
+                            handoff_odom_radius=None,
+                            odom_steps=odom_steps,
+                            visual_steps=coarse_steps,
+                            coarse_steps=coarse_steps,
+                            fine_steps=0,
+                            breadcrumbs_stored=num_crumbs,
+                        )
+                    continue
+            handoff_trigger = "odometry_radius"
+            handoff_r_hat = float(r_hat)
+            break
+
+        if familiar_threshold > 0.0 and current_target >= 1:
+            shortcut_idx: int | None = None
+            for j in range(1, current_target + 1):
+                if j in visited_waypoints:
+                    continue
+                wp_pos, wp_rgb = crumb_list[j]
+                wp_dist = hypot(eff_x - wp_pos[0], eff_y - wp_pos[1])
+                if wp_dist <= 0.45 and hypot(wp_pos[0], wp_pos[1]) < r_hat:
+                    wp_score = float(scorer(obs.rgb, wp_rgb))
+                    if not np.isfinite(wp_score):
+                        return _result_dict(
+                            stop_reason="invalid_visual_score",
+                            handoff_trigger="none",
+                            handoff_odom_radius=None,
+                            odom_steps=odom_steps,
+                            visual_steps=coarse_steps,
+                            coarse_steps=coarse_steps,
+                            fine_steps=0,
+                            breadcrumbs_stored=num_crumbs,
+                        )
+                    if wp_score <= familiar_threshold * 0.75 and wp_score < home_score - 0.04:
+                        shortcut_idx = j
+                        break
+
+            if shortcut_idx is not None:
+                visited_waypoints.add(shortcut_idx)
+                err = _anchor_and_advance(shortcut_idx, trigger="visual_shortcut")
+                if err is not None:
+                    return _result_dict(
+                        stop_reason=err,
+                        handoff_trigger="none",
+                        handoff_odom_radius=None,
+                        odom_steps=odom_steps,
+                        visual_steps=coarse_steps,
+                        coarse_steps=coarse_steps,
+                        fine_steps=0,
+                        breadcrumbs_stored=num_crumbs,
+                    )
+                continue
+
+        dx = -eff_x
+        dy = -eff_y
+        step_len = min(step_distance, r_hat)
+
+        heading = atan2(dy, dx)
+        _set_phase(agent, "odometry_return")
+        step_obs = agent.step(
+            Motion(
+                forward=float(step_len),
+                turn=_turn_to(obs.compass_heading, heading),
+            )
+        )
+        odom_steps += 1
+        if step_obs.collision:
+            return _result_dict(
+                stop_reason="blocked",
+                handoff_trigger="none",
+                handoff_odom_radius=None,
+                odom_steps=odom_steps,
+                visual_steps=coarse_steps,
+                coarse_steps=coarse_steps,
+                fine_steps=0,
+                breadcrumbs_stored=num_crumbs,
+            )
+
+    assert handoff_r_hat is not None
+    _mark_event(
+        agent,
+        "handoff_event",
+        {"trigger": handoff_trigger, "odom_radius_m": handoff_r_hat},
+    )
+    _set_phase(agent, "fine_homing" if coarse_steps > 0 else "visual_homing")
+    fine_tracker = _ActionTracker(agent)
+    fine_reason = _run_visual_controller(
+        fine_tracker,
+        home_rgb,
+        scorer=scorer,
+        controller=controller,
+        step_distance=step_distance,
+        match_threshold=match_threshold,
+    )
+    fine_steps = fine_tracker.steps
+    return _result_dict(
+        stop_reason=fine_reason,
+        handoff_trigger=handoff_trigger,
+        handoff_odom_radius=handoff_r_hat,
+        odom_steps=odom_steps,
+        visual_steps=coarse_steps + fine_steps,
+        coarse_steps=coarse_steps,
+        fine_steps=fine_steps,
+        coarse_switch_reason="breadcrumb_handoff" if coarse_steps > 0 else None,
+        breadcrumbs_stored=num_crumbs,
     )

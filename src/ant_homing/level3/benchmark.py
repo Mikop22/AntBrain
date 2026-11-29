@@ -19,6 +19,7 @@ from ..navigation import AgentInterface, ImageScorer, _BudgetExhausted
 from ..simulation import Arena, Motion, NoiseConfig, Observation, Pose, SimConfig, _angle
 from .controllers import (
     VALID_CONTROLLERS,
+    breadcrumb_return,
     coarse_to_fine_return,
     hybrid_handoff_return,
     odometry_return,
@@ -64,12 +65,18 @@ STRATEGIES: tuple[str, ...] = (
     "odom_graded_infonce",
 )
 
+ALL_STRATEGIES: tuple[str, ...] = (
+    *STRATEGIES,
+    "odom_breadcrumbs_graded",
+)
+
 NEURAL_STRATEGIES: frozenset[str] = frozenset(
     {
         "visual_only_infonce",
         "odom_infonce",
         "odom_coarse_fine",
         "odom_graded_infonce",
+        "odom_breadcrumbs_graded",
     }
 )
 
@@ -384,8 +391,8 @@ def run_level3_episode(
     capture_frames: bool = False,
 ) -> dict:
     """Execute one full outbound foraging + return homing episode for a Level 3 strategy."""
-    if strategy not in STRATEGIES:
-        raise ValueError(f"Unknown Level 3 strategy {strategy!r}; expected one of {STRATEGIES}")
+    if strategy not in ALL_STRATEGIES:
+        raise ValueError(f"Unknown Level 3 strategy {strategy!r}; expected one of {ALL_STRATEGIES}")
     if controller not in VALID_CONTROLLERS:
         raise ValueError(
             f"Unknown visual controller {controller!r}; expected one of {VALID_CONTROLLERS}"
@@ -451,7 +458,7 @@ def run_level3_episode(
             descriptor_bytes = 256 + 49152
             early_threshold = float(early_infonce_scale * tau)
             coarse_switch_threshold = float(coarse_switch_scale * tau)
-    elif strategy == "odom_graded_infonce":
+    elif strategy in {"odom_graded_infonce", "odom_breadcrumbs_graded"}:
         chosen_ckpt = graded_checkpoint if graded_checkpoint is not None else checkpoint
         scorer, tau, checkpoint_path, checkpoint_sha256, checkpoint_file_bytes = (
             _load_neural_scorer("graded_infonce", chosen_ckpt, model_seed)
@@ -493,6 +500,10 @@ def run_level3_episode(
         outbound_displacement_m = 0.0
         outbound_odom_drift_m = 0.0
         controller_info: dict | None = None
+        breadcrumbs: list[tuple[tuple[float, float], np.ndarray]] = [
+            ((0.0, 0.0), home_rgb),
+        ]
+        last_crumb_odom: tuple[float, float] = (0.0, 0.0)
 
         try:
             for motion in route:
@@ -500,6 +511,14 @@ def run_level3_episode(
                 if obs.collision:
                     stop_reason = "outbound_blocked"
                     break
+                if strategy == "odom_breadcrumbs_graded" and len(breadcrumbs) < 4:
+                    odom_xy = (float(obs.odometry.x), float(obs.odometry.y))
+                    if (
+                        hypot(odom_xy[0] - last_crumb_odom[0], odom_xy[1] - last_crumb_odom[1])
+                        >= 0.45
+                    ):
+                        breadcrumbs.append((odom_xy, arena.observe().rgb.copy()))
+                        last_crumb_odom = odom_xy
             else:
                 outbound_completed = True
                 homing_started = True
@@ -564,6 +583,18 @@ def run_level3_episode(
                         step_distance=step_distance,
                         fine_step_distance=fine_step_distance,
                     )
+                elif strategy == "odom_breadcrumbs_graded":
+                    descriptor_bytes = 256 * len(breadcrumbs)
+                    controller_info = breadcrumb_return(
+                        recorder,
+                        breadcrumbs,
+                        scorer=scorer,
+                        familiar_threshold=early_threshold,
+                        handoff_radius=handoff_radius,
+                        controller=controller,
+                        step_distance=step_distance,
+                        match_threshold=match_threshold,
+                    )
                 if controller_info is not None:
                     stop_reason = str(controller_info["stop_reason"])
         except _BudgetExhausted:
@@ -583,6 +614,9 @@ def run_level3_episode(
                 turnaround_pose.x - home.x,
                 turnaround_pose.y - home.y,
             )
+
+        if strategy == "odom_breadcrumbs_graded":
+            descriptor_bytes = 256 * len(breadcrumbs)
 
         final_pose = arena.true_pose
         endpoint_error = hypot(final_pose.x - home.x, final_pose.y - home.y)
@@ -653,6 +687,11 @@ def run_level3_episode(
             "compass-aligned RGB panorama",
             "ideal odometry" if noise_preset == "none" else f"drifting odometry ({noise_preset})",
         ]
+        num_snapshots = (
+            0
+            if strategy == "odometry_only"
+            else (len(breadcrumbs) if strategy == "odom_breadcrumbs_graded" else 1)
+        )
         summary = {
             "schema_version": 1,
             "level": 3,
@@ -701,8 +740,8 @@ def run_level3_episode(
             "path_length": float(recorder.path_length),
             "return_path_length_m": float(max(0.0, recorder.path_length - outbound_path_length)),
             "collisions": int(recorder.collisions),
-            "snapshots": 0 if strategy == "odometry_only" else 1,
-            "memory_bytes": 0 if strategy == "odometry_only" else int(home_rgb.nbytes),
+            "snapshots": num_snapshots,
+            "memory_bytes": num_snapshots * int(home_rgb.nbytes),
             "descriptor_bytes": descriptor_bytes,
             "memory_scope": "stored RGB snapshot only; excludes controller state and model weights",
             "checkpoint_file_bytes": checkpoint_file_bytes,
@@ -831,7 +870,7 @@ def evaluate_level3_benchmark(
     if not strategy_list or len(set(strategy_list)) != len(strategy_list):
         raise ValueError("strategies must be nonempty and unique")
     for strat in strategy_list:
-        if strat not in STRATEGIES:
+        if strat not in ALL_STRATEGIES:
             raise ValueError(f"Unknown strategy {strat!r}")
     if not noise_list or len(set(noise_list)) != len(noise_list):
         raise ValueError("noise_presets must be nonempty and unique")

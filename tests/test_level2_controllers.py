@@ -70,7 +70,7 @@ class _BowlSensorAgent:
 
 
 def test_controllers_tuple_exports_expected_names() -> None:
-    assert CONTROLLERS == ("probe4", "klinotaxis")
+    assert CONTROLLERS == ("probe4", "klinotaxis", "tropotaxis", "simplex", "vector")
 
 
 def test_probe4_vs_klinotaxis_forward_only_and_sensor_isolation() -> None:

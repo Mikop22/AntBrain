@@ -2,6 +2,7 @@
 
 from . import benchmark, controllers, experiment
 from .benchmark import (
+    ALL_STRATEGIES,
     DEFAULT_SCENES,
     NOISE_PRESETS,
     STRATEGIES,
@@ -12,6 +13,7 @@ from .benchmark import (
     summarize_episodes,
 )
 from .controllers import (
+    breadcrumb_return,
     coarse_to_fine_return,
     hybrid_handoff_return,
     odometry_return,
@@ -19,10 +21,12 @@ from .controllers import (
 )
 
 __all__ = [
+    "ALL_STRATEGIES",
     "DEFAULT_SCENES",
     "NOISE_PRESETS",
     "STRATEGIES",
     "benchmark",
+    "breadcrumb_return",
     "coarse_to_fine_return",
     "controllers",
     "evaluate_level3_benchmark",

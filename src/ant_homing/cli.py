@@ -23,7 +23,8 @@ LEVEL3_STRATEGIES = (
     "odom_coarse_fine",
     "odom_graded_infonce",
 )
-ALL_METHODS = (*LEGACY_METHODS, *LEVEL3_STRATEGIES)
+ALL_LEVEL3_STRATEGIES = (*LEVEL3_STRATEGIES, "odom_breadcrumbs_graded")
+ALL_METHODS = (*LEGACY_METHODS, *ALL_LEVEL3_STRATEGIES)
 
 
 def _settings(path: str, name: str) -> dict:
@@ -89,7 +90,7 @@ def _episode(args, *, method=None, config=None, capture_frames: bool | None = No
         capture_frames if capture_frames is not None else args.command in {"demo", "compare"}
     )
 
-    if selected_method in LEVEL3_STRATEGIES:
+    if selected_method in ALL_LEVEL3_STRATEGIES:
         from .level3.benchmark import run_level3_episode
 
         return run_level3_episode(
@@ -219,7 +220,7 @@ def _compare(args):
     strategies = [s.strip() for s in args.strategies.split(",") if s.strip()]
     if not strategies or len(set(strategies)) != len(strategies):
         raise ValueError("Strategies must be a nonempty list without duplicates")
-    unknown = [s for s in strategies if s not in LEVEL3_STRATEGIES]
+    unknown = [s for s in strategies if s not in ALL_LEVEL3_STRATEGIES]
     if unknown:
         raise ValueError(f"Unknown Level 3 strategies: {unknown}")
     episodes: dict[str, dict] = {}
@@ -287,7 +288,7 @@ def _add_shared_episode_flags(command: argparse.ArgumentParser, *, default_max_s
     )
     command.add_argument(
         "--controller",
-        choices=["probe4", "klinotaxis"],
+        choices=["probe4", "klinotaxis", "tropotaxis", "simplex", "vector"],
         default="probe4",
         help="Local visual homing controller for Level 3 strategies",
     )

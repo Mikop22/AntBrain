@@ -74,6 +74,31 @@ Each replay shows:
 
 The HTML replays are standalone files. Download one and open it in a browser to scrub, step, and jump between phases.
 
+## Beyond `probe4` and `klinotaxis`: 4 Bio-Inspired Movement & Memory Extensions
+
+In addition to `probe4` (4-way out-and-back `+` crosshairs) and `klinotaxis` (1D forward weaving), four forward-only and multi-snapshot mechanisms eliminate backward probing while dramatically improving perturbed homing accuracy:
+
+1. **Idea 1 — `tropotaxis` (`tropotaxis_home`)**: Forward-only rotational 3-point triangle/arc scanning combined with bilateral (`±0.28 rad`) azimuthal steering (zero backward steps).
+2. **Idea 2 — `vector` (`vector_home` + `AzimuthalVectorNet`)**: 1-shot 2D home-bearing and radial distance prediction directly from the `32`-bin circular azimuthal feature rings of `GradedInfoNCEEncoder` (`models/level2/azimuth-vector-seed-0.pt`, `10.5°` median angular error on `clean`, `13.5°` on `combined`), walking in a smooth, direct curve into the nest with adaptive step length.
+3. **Idea 3 — `simplex` (`simplex_home`)**: Forward-only 3-point triangular 2D plane gradient estimation over sliding local odometry vertices with azimuthal regularization and best-vertex recovery.
+4. **Idea 4 — `odom_breadcrumbs_graded` (`breadcrumb_return`)**: Drops up to 3 compact `256 B` route snapshots (`1,024 B` total including home) every `0.45 m` outbound, re-anchoring odometry drift on intermediate breadcrumbs via visual shortcuts or drift recovery.
+
+![Movement patterns compared side-by-side on Scene 604](controllers_showcase/comparison.gif)
+
+### Held-out Level 3 benchmark across movement controllers (96 episodes/variant, scenes `600..611`)
+
+| Variant | Strategy | Controller | Overall Success | Median Error | Mean Steps | Mean Path | `clean` Success | `combined` Success | `combined` Median |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline `+` probing | `odom_graded_infonce` | `probe4` | 80.2% | 0.105 m | 64.2 | 10.23 m | 93.8% | 66.7% | 0.160 m |
+| Baseline 1D weave | `odom_graded_infonce` | `klinotaxis` | 55.2% | 0.223 m | 40.2 | 5.21 m | 70.8% | 39.6% | 0.285 m |
+| **Idea 1: Rotational arc scan** | `odom_graded_infonce` | `tropotaxis` | **93.8%** | 0.149 m | 47.4 | 5.97 m | **100.0%** | **87.5%** | 0.163 m |
+| **Idea 2: 1-shot azimuthal vector** | `odom_graded_infonce` | `vector` | **99.0%** | **0.087 m** | **32.9** | **4.86 m** | **100.0%** | **97.9%** | **0.098 m** |
+| **Idea 3: 3-point triangular simplex** | `odom_graded_infonce` | `simplex` | **96.9%** | 0.145 m | 40.9 | 5.49 m | **100.0%** | **93.8%** | 0.175 m |
+| **Idea 4: Route breadcrumbs + `probe4`** | `odom_breadcrumbs_graded` | `probe4` | 75.0% | 0.113 m | 66.0 | 10.49 m | 91.7% | 58.3% | 0.198 m |
+| **Ideas 2 + 4: Route breadcrumbs + `vector`** | `odom_breadcrumbs_graded` | `vector` | **96.9%** | **0.082 m** | 33.9 | 4.95 m | **100.0%** | **93.8%** | **0.093 m** |
+
+[Interactive side-by-side controller comparison (HTML)](controllers_showcase/comparison.html)
+
 ## Reproducing
 
 ```bash
@@ -81,8 +106,8 @@ The HTML replays are standalone files. Download one and open it in a browser to 
 .venv/bin/python -m ant_homing compare --seed 604 --noise-preset moderate \
   --condition combined --compass-std-deg 3.0 --max-frames 64 --output artifacts/level3/showcase
 
-# Single-strategy replay
-.venv/bin/python -m ant_homing demo --method odom_graded_infonce --seed 604 \
+# Single-strategy replay (supports --controller {probe4,klinotaxis,tropotaxis,simplex,vector})
+.venv/bin/python -m ant_homing demo --method odom_graded_infonce --controller vector --seed 604 \
   --noise-preset moderate --condition combined --compass-std-deg 3.0 --output artifacts/level3/demo
 
 # Held-out benchmark (about 10 minutes on 2 CPUs)
