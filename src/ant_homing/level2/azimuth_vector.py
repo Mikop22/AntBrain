@@ -29,7 +29,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from ..simulation import CAMERA_CONVENTION, Arena, Pose
+from ..navigation import AgentInterface, _turn_to
+from ..simulation import CAMERA_CONVENTION, Arena, Motion, NoiseConfig, Pose, _angle
 from .conditions import _validate_panorama, apply_appearance, shift_panorama_yaw
 from .graded_infonce import (
     DEFAULT_TRAIN_SCENES,
@@ -327,6 +328,115 @@ def collect_vector_pairs(
     }
 
 
+def collect_learning_walk_pairs(
+    scenes: Sequence[int],
+    *,
+    places_per_scene: int = 12,
+    walks_per_place: int = 4,
+    steps_per_walk: int = 3,
+    compass_std_deg: float = 3.0,
+    noise: NoiseConfig | None = None,
+    seed: int = 2026,
+) -> dict[str, np.ndarray]:
+    """Collect self-supervised ``(curr, ref, pi_target_vec, pi_r)`` pairs via physical learning walks.
+
+    Unlike ``collect_vector_pairs``, the ant physically walks short multi-step
+    excursions out from each nest under realistic odometry drift, and its
+    training targets ``target_vec`` and ``radius`` are computed **exclusively**
+    from its noisy internal path integrator ``(obs.odometry.x, obs.odometry.y)``
+    (zero ground-truth ``true_pose`` supervision).
+    """
+    walk_noise = (
+        noise
+        if noise is not None
+        else NoiseConfig(
+            distance_std=0.07,
+            heading_std=0.05,
+            distance_bias=0.10,
+            heading_bias=0.025,
+            seed=seed,
+        )
+    )
+    curr_clean, curr_combined, ref_imgs = [], [], []
+    pi_vecs, pi_radii, true_vecs, true_radii, scene_ids = [], [], [], [], []
+
+    for scene_seed in scenes:
+        config, min_spacing = _scene_spec(int(scene_seed))
+        geom_rng = np.random.default_rng(np.random.SeedSequence([seed, int(scene_seed), 20]))
+        walk_rng = np.random.default_rng(np.random.SeedSequence([seed, int(scene_seed), 21]))
+        pert_rng = np.random.default_rng(np.random.SeedSequence([seed, int(scene_seed), 22]))
+        scene_noise = NoiseConfig(
+            distance_std=walk_noise.distance_std,
+            heading_std=walk_noise.heading_std,
+            distance_bias=walk_noise.distance_bias,
+            heading_bias=walk_noise.heading_bias,
+            seed=int(seed + int(scene_seed) * 17),
+        )
+        with Arena(config, noise=scene_noise) as arena:
+            places = _sample_places(arena, places_per_scene, min_spacing, geom_rng)
+            for place in places:
+                for w_idx in range(walks_per_place):
+                    ref_obs = arena.reset(place)
+                    ref_rgb = ref_obs.rgb.copy()
+                    base_angle = -pi + (2.0 * pi * w_idx) / max(1, walks_per_place)
+                    heading = _angle(
+                        base_angle
+                        + float(walk_rng.uniform(-pi / walks_per_place, pi / walks_per_place))
+                    )
+                    for s_idx in range(steps_per_walk):
+                        step_len = float(walk_rng.uniform(0.11, 0.26))
+                        turn_jitter = 0.0 if s_idx == 0 else float(walk_rng.uniform(-0.45, 0.45))
+                        desired_h = _angle(heading + turn_jitter)
+                        cur_obs = arena.observe()
+                        moved = arena.step(
+                            Motion(step_len, _turn_to(cur_obs.compass_heading, desired_h))
+                        )
+                        if moved.collision:
+                            break
+                        heading = desired_h
+                        ox, oy = float(moved.odometry.x), float(moved.odometry.y)
+                        r_pi = hypot(ox, oy)
+                        if r_pi < 0.04:
+                            continue
+                        cur_raw = moved.rgb.copy()
+                        yaw_err = (
+                            float(pert_rng.normal(0.0, radians(compass_std_deg)))
+                            if compass_std_deg > 0.0
+                            else 0.0
+                        )
+                        cur_pert = apply_appearance(
+                            shift_panorama_yaw(cur_raw, yaw_err),
+                            "combined",
+                            pert_rng,
+                        )
+                        # Self-supervised target comes ONLY from noisy short-range path integration!
+                        pi_vecs.append([-ox / r_pi, -oy / r_pi])
+                        pi_radii.append(r_pi)
+
+                        # True pose recorded only for evaluator diagnostics, never used as training target
+                        tp = arena.true_pose
+                        tdx, tdy = tp.x - place.x, tp.y - place.y
+                        tr = max(hypot(tdx, tdy), 1e-6)
+                        true_vecs.append([-tdx / tr, -tdy / tr])
+                        true_radii.append(tr)
+
+                        curr_clean.append(cur_raw)
+                        curr_combined.append(cur_pert)
+                        ref_imgs.append(ref_rgb)
+                        scene_ids.append(int(scene_seed))
+
+    return {
+        "curr_clean": np.stack(curr_clean, axis=0).astype(np.uint8),
+        "curr_combined": np.stack(curr_combined, axis=0).astype(np.uint8),
+        "ref": np.stack(ref_imgs, axis=0).astype(np.uint8),
+        "target_vec": np.asarray(pi_vecs, dtype=np.float32),
+        "radius": np.asarray(pi_radii, dtype=np.float32),
+        "true_target_vec": np.asarray(true_vecs, dtype=np.float32),
+        "true_radius": np.asarray(true_radii, dtype=np.float32),
+        "scene_id": np.asarray(scene_ids, dtype=np.int64),
+    }
+
+
 def evaluate_vector_net(
     net: AzimuthalVectorNet,
     az_ref: torch.Tensor,
@@ -372,13 +482,23 @@ def train_vector_net(
     val_scenes: Sequence[int] = DEFAULT_VAL_SCENES,
     places_per_scene: int = 12,
     rays_per_place: int = 8,
+    supervision: str = "learning_walk",
     epochs: int = 55,
     batch_size: int = 128,
     lr: float = 3e-3,
     weight_decay: float = 1e-4,
     checkpoint_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Train ``AzimuthalVectorNet`` on top of frozen ``GradedInfoNCEEncoder``."""
+    """Train ``AzimuthalVectorNet`` on top of frozen ``GradedInfoNCEEncoder``.
+
+    When ``supervision == "learning_walk"`` (default), training labels come
+    strictly from the ant's noisy short-range path integration during physical
+    multi-step learning walks around each training place (zero oracle ``true_pose``
+    supervision). Validation metrics are always evaluated against true ground-truth
+    home bearings on held-out validation scenes ``200..207``.
+    """
+    if supervision not in {"learning_walk", "oracle"}:
+        raise ValueError(f"supervision must be 'learning_walk' or 'oracle', got {supervision!r}")
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     torch.set_num_threads(1)
     torch.manual_seed(seed)
@@ -389,12 +509,21 @@ def train_vector_net(
         param.requires_grad_(False)
     encoder.eval()
 
-    train_data = collect_vector_pairs(
-        train_scenes,
-        places_per_scene=places_per_scene,
-        rays_per_place=rays_per_place,
-        seed=2026 + seed,
-    )
+    if supervision == "learning_walk":
+        train_data = collect_learning_walk_pairs(
+            train_scenes,
+            places_per_scene=places_per_scene,
+            walks_per_place=max(4, rays_per_place // 2),
+            steps_per_walk=3,
+            seed=2026 + seed,
+        )
+    else:
+        train_data = collect_vector_pairs(
+            train_scenes,
+            places_per_scene=places_per_scene,
+            rays_per_place=rays_per_place,
+            seed=2026 + seed,
+        )
     val_data = collect_vector_pairs(
         val_scenes,
         places_per_scene=places_per_scene,
@@ -456,6 +585,17 @@ def train_vector_net(
     net.eval()
     final_val = evaluate_vector_net(net, az_va_ref, az_va_clean, az_va_comb, va_vec, va_r)
 
+    if "true_target_vec" in train_data:
+        pi_cos = np.clip(
+            (train_data["target_vec"] * train_data["true_target_vec"]).sum(axis=-1),
+            -1.0,
+            1.0,
+        )
+        final_val["pi_teacher_median_deg"] = float(np.median(np.degrees(np.arccos(pi_cos))))
+        final_val["pi_teacher_r_mae_m"] = float(
+            np.mean(np.abs(train_data["radius"] - train_data["true_radius"]))
+        )
+
     dest = checkpoint_path or (MODELS_DIR / f"azimuth-vector-seed-{seed}.pt")
     dest.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -463,6 +603,7 @@ def train_vector_net(
         "module": NAME,
         "seed": int(seed),
         "encoder_seed": int(encoder_seed),
+        "supervision": supervision,
         "epoch": int(best_epoch),
         "hidden_channels": net.hidden_channels,
         "num_bins": NUM_BINS,
@@ -480,9 +621,11 @@ def train_vector_net(
     torch.save(payload, dest)
     with dest.open("rb") as handle:
         sha = hashlib.file_digest(handle, "sha256").hexdigest()
+    load_vector_predictor.cache_clear()
 
     return {
         "seed": int(seed),
+        "supervision": supervision,
         "checkpoint": str(dest),
         "sha256": sha,
         "file_bytes": dest.stat().st_size,
@@ -553,6 +696,197 @@ def load_vector_predictor(
     return predict
 
 
+def _harmonic_pair_features(
+    az_curr: np.ndarray,
+    az_ref: np.ndarray,
+) -> np.ndarray:
+    """Compute compact 12D circular harmonic dipole features from ``(14, 32)`` azimuthal rings."""
+    diff = az_curr - az_ref  # (14, 32)
+    prod = az_curr * az_ref
+    flow_1 = az_curr * np.roll(az_ref, shift=1, axis=-1) - az_curr * np.roll(
+        az_ref, shift=-1, axis=-1
+    )
+    flow_2 = az_curr * np.roll(az_ref, shift=2, axis=-1) - az_curr * np.roll(
+        az_ref, shift=-2, axis=-1
+    )
+    feats = []
+    for mat in (
+        diff.mean(axis=0),
+        diff.std(axis=0),
+        prod.mean(axis=0),
+        flow_1.mean(axis=0),
+        flow_2.mean(axis=0),
+    ):
+        feats.append(float(np.dot(mat, _COS_PHI) / NUM_BINS))
+        feats.append(float(np.dot(mat, _SIN_PHI) / NUM_BINS))
+    ax, ay, ar = analytical_home_vector_from_az(az_curr, az_ref)
+    feats.extend([ax, ay, ar])
+    return np.asarray(feats, dtype=np.float64)
+
+
+def analytical_home_vector_from_az(
+    az_curr: np.ndarray,
+    az_ref: np.ndarray,
+) -> tuple[float, float, float]:
+    """Compute analytical optic-flow and looming home vector directly from ``(14, 32)`` rings."""
+    flow_phi = np.zeros(NUM_BINS, dtype=np.float64)
+    for lag, weight in ((1, 1.0), (2, 0.70), (3, 0.40)):
+        cc_plus = (az_curr * np.roll(az_ref, shift=lag, axis=1)).mean(axis=0)
+        cc_minus = (az_curr * np.roll(az_ref, shift=-lag, axis=1)).mean(axis=0)
+        flow_phi += weight * (-(cc_plus - cc_minus))
+    grad_cur = np.abs(az_curr - np.roll(az_curr, shift=1, axis=1)).mean(axis=0)
+    grad_ref = np.abs(az_ref - np.roll(az_ref, shift=1, axis=1)).mean(axis=0)
+    loom = -(grad_cur - grad_ref)
+    vx = float(np.sum(-_SIN_PHI * flow_phi + 0.30 * _COS_PHI * loom))
+    vy = float(np.sum(_COS_PHI * flow_phi + 0.30 * _SIN_PHI * loom))
+    norm = hypot(vx, vy)
+    if norm <= 1e-9:
+        return 1.0, 0.0, 0.25
+    rms = float(np.sqrt(np.mean((az_curr - az_ref) ** 2)))
+    return vx / norm, vy / norm, float(np.clip(0.85 * rms, 0.04, 1.60))
+
+
+def execute_learning_walk(
+    agent: AgentInterface,
+    home_rgb: np.ndarray,
+    *,
+    loop_radius: float = 0.20,
+    seed: int = 0,
+    use_pretrained: bool = True,
+) -> tuple[Callable[[np.ndarray, np.ndarray], tuple[float, float, float]], dict[str, Any]]:
+    """Execute a physical 8-step learning walk around the nest and self-calibrate vision from PI.
+
+    The ant walks a small loop around ``(0, 0)`` using ``AgentInterface`` only
+    (never accessing ``true_pose``), records ``(obs.rgb, obs.odometry)`` pairs,
+    and fits an online ridge-regression azimuthal home-vector calibrator using
+    its own short-range path integration ``(-odom_x / r, -odom_y / r)`` as the
+    teaching signal, returning to dead-reckoned ``(0, 0)`` before outbound foraging.
+    """
+    if isinstance(loop_radius, bool) or not np.isfinite(loop_radius) or loop_radius <= 0.0:
+        raise ValueError("loop_radius must be finite and positive")
+
+    if hasattr(agent, "phase"):
+        agent.phase = "learning_walk"
+    if hasattr(agent, "mark_event"):
+        agent.mark_event("learning_walk_start", {"loop_radius_m": float(loop_radius)})
+
+    obs0 = agent.observe()
+    nest_ox = float(obs0.odometry.x)
+    nest_oy = float(obs0.odometry.y)
+
+    # 4 cardinal/intercardinal learning-walk petals out from the nest entrance and back (8 steps)
+    petal_angles = (0.0, pi / 2.0, pi, -pi / 2.0)
+    collected_rgbs: list[np.ndarray] = []
+    pi_targets: list[tuple[float, float, float]] = []
+    steps_taken = 0
+    net_turn_rad = 0.0
+
+    for angle in petal_angles:
+        cur = agent.observe()
+        nest_ox = float(cur.odometry.x)
+        nest_oy = float(cur.odometry.y)
+        cmd_turn = _turn_to(cur.compass_heading, float(angle))
+        out_obs = agent.step(Motion(float(loop_radius), cmd_turn))
+        net_turn_rad = _angle(net_turn_rad + cmd_turn)
+        steps_taken += 1
+        if out_obs.collision:
+            continue
+
+        rel_ox = float(out_obs.odometry.x) - nest_ox
+        rel_oy = float(out_obs.odometry.y) - nest_oy
+        r_pi = hypot(rel_ox, rel_oy)
+        if r_pi >= 0.03:
+            collected_rgbs.append(out_obs.rgb.copy())
+            pi_targets.append((-rel_ox / r_pi, -rel_oy / r_pi, r_pi))
+
+        # Return along the petal back to the nest entrance
+        agent.step(Motion(-float(loop_radius), 0.0))
+        steps_taken += 1
+
+    net, encoder, saved = load_vector_checkpoint(seed)
+    expected_shape = tuple(saved.get("image_shape", (32, 128, 3)))
+
+    # Fit online ridge-regression azimuthal calibrator on the self-collected learning walk
+    with torch.inference_mode():
+        ref_t = _images_to_tensor(home_rgb[None, ...])
+        az_home_np = encoder.extract_azimuth_features(ref_t)[0].cpu().numpy()
+
+    w_online: np.ndarray | None = None
+    if len(collected_rgbs) >= 3:
+        with torch.inference_mode():
+            walk_t = _images_to_tensor(np.stack(collected_rgbs, axis=0))
+            az_walk_np = encoder.extract_azimuth_features(walk_t).cpu().numpy()
+        x_rows = []
+        y_rows = []
+        for idx, (vx_pi, vy_pi, r_pi) in enumerate(pi_targets):
+            f_vec = _harmonic_pair_features(az_walk_np[idx], az_home_np)
+            x_rows.append(np.append(f_vec, 1.0))
+            y_rows.append([vx_pi, vy_pi, r_pi])
+        x_mat = np.asarray(x_rows, dtype=np.float64)
+        y_mat = np.asarray(y_rows, dtype=np.float64)
+        reg = 0.35 * np.eye(x_mat.shape[1], dtype=np.float64)
+        reg[-1, -1] = 0.05
+        w_online = np.linalg.solve(x_mat.T @ x_mat + reg, x_mat.T @ y_mat)
+
+    def calibrated_predict(
+        current_rgb: np.ndarray,
+        reference_rgb: np.ndarray,
+    ) -> tuple[float, float, float]:
+        if (
+            not isinstance(current_rgb, np.ndarray)
+            or not isinstance(reference_rgb, np.ndarray)
+            or current_rgb.shape != expected_shape
+            or reference_rgb.shape != expected_shape
+        ):
+            raise ValueError(f"Vector predictor expects RGB images with shape {expected_shape}")
+        pair = np.stack([current_rgb, reference_rgb], axis=0).transpose(0, 3, 1, 2)
+        tensor = torch.from_numpy(np.ascontiguousarray(pair)).float() / 255.0
+        with torch.inference_mode():
+            az = encoder.extract_azimuth_features(tensor)
+            out = encoder.proj(az.flatten(1))
+            z = F.normalize(out, p=2, dim=-1)
+            diff = z[0] - z[1]
+            visual_dissimilarity = float(torch.dot(diff, diff).clamp_min(0.0).item())
+            vec, r_pred = net.forward_features(az[0:1], az[1:2])
+            vx_net = float(vec[0, 0].item())
+            vy_net = float(vec[0, 1].item())
+            r_net = float(r_pred[0].item())
+            az_cur_np = az[0].cpu().numpy()
+            az_ref_np = az[1].cpu().numpy()
+
+        if w_online is not None:
+            f_now = np.append(_harmonic_pair_features(az_cur_np, az_ref_np), 1.0)
+            pred_online = f_now @ w_online
+            ox, oy, orad = float(pred_online[0]), float(pred_online[1]), float(pred_online[2])
+            onorm = hypot(ox, oy)
+            if onorm > 1e-6:
+                ox, oy = ox / onorm, oy / onorm
+            else:
+                ox, oy = vx_net, vy_net
+            if use_pretrained:
+                vx = 0.80 * vx_net + 0.20 * ox
+                vy = 0.80 * vy_net + 0.20 * oy
+                dist_m = 0.80 * r_net + 0.20 * float(np.clip(orad, 0.04, 1.60))
+            else:
+                vx, vy = ox, oy
+                dist_m = float(np.clip(orad, 0.04, 1.60))
+        else:
+            vx, vy, dist_m = vx_net, vy_net, r_net
+
+        norm = hypot(vx, vy)
+        if norm > 1e-8:
+            vx, vy = vx / norm, vy / norm
+        return float(atan2(vy, vx)), float(dist_m), visual_dissimilarity
+
+    walk_info = {
+        "learning_walk_steps": int(steps_taken),
+        "learning_walk_samples": len(collected_rgbs),
+        "online_calibrated": w_online is not None,
+        "net_turn_rad": float(net_turn_rad),
+    }
+    return calibrated_predict, walk_info
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """CLI entry point to train and save the Level 2 AzimuthalVectorNet checkpoint."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -560,12 +894,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--epochs", type=int, default=55)
     parser.add_argument("--places-per-scene", type=int, default=12)
     parser.add_argument("--rays-per-place", type=int, default=8)
+    parser.add_argument(
+        "--supervision",
+        choices=["learning_walk", "oracle"],
+        default="learning_walk",
+        help="Train from noisy short-range learning-walk odometry ('learning_walk') or true poses",
+    )
     args = parser.parse_args(argv)
     info = train_vector_net(
         seed=args.seed,
         epochs=args.epochs,
         places_per_scene=args.places_per_scene,
         rays_per_place=args.rays_per_place,
+        supervision=args.supervision,
     )
     print(json.dumps(info, indent=2))
 

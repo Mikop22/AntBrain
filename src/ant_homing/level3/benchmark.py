@@ -68,6 +68,7 @@ STRATEGIES: tuple[str, ...] = (
 ALL_STRATEGIES: tuple[str, ...] = (
     *STRATEGIES,
     "odom_breadcrumbs_graded",
+    "odom_learning_walk",
 )
 
 NEURAL_STRATEGIES: frozenset[str] = frozenset(
@@ -77,6 +78,7 @@ NEURAL_STRATEGIES: frozenset[str] = frozenset(
         "odom_coarse_fine",
         "odom_graded_infonce",
         "odom_breadcrumbs_graded",
+        "odom_learning_walk",
     }
 )
 
@@ -314,6 +316,9 @@ class _Level3EpisodeRecorder:
         self.path_length = 0.0
         self.collisions = 0
         self._previous_pose = arena.true_pose
+        self._odom_zero_x = 0.0
+        self._odom_zero_y = 0.0
+        self._odom_zero_yaw = 0.0
         initial_obs = self._sensor.observe()
         self.last_observation = initial_obs
         self.last_rgb = initial_obs.rgb.copy()
@@ -323,19 +328,45 @@ class _Level3EpisodeRecorder:
     def true_pose(self) -> Pose:
         raise AssertionError("Controller attempted forbidden evaluator true_pose access")
 
+    def zero_odometry_at_nest(self) -> None:
+        """Reset dead-reckoned origin and align odometry yaw to compass when departing the nest."""
+        cur = self._sensor.observe()
+        self._odom_zero_x = float(cur.odometry.x)
+        self._odom_zero_y = float(cur.odometry.y)
+        self._odom_zero_yaw = float(_angle(cur.odometry.yaw - cur.compass_heading))
+        self.last_observation = self._shift_obs(cur)
+
+    def _shift_obs(self, obs: Observation) -> Observation:
+        if self._odom_zero_x == 0.0 and self._odom_zero_y == 0.0 and self._odom_zero_yaw == 0.0:
+            return obs
+        dx = obs.odometry.x - self._odom_zero_x
+        dy = obs.odometry.y - self._odom_zero_y
+        c = cos(-self._odom_zero_yaw)
+        s = sin(-self._odom_zero_yaw)
+        return Observation(
+            rgb=obs.rgb,
+            odometry=Pose(
+                c * dx - s * dy,
+                s * dx + c * dy,
+                _angle(obs.odometry.yaw - self._odom_zero_yaw),
+            ),
+            compass_heading=obs.compass_heading,
+            collision=obs.collision,
+        )
+
     def mark_event(self, key: str, value: object) -> None:
         if self.trajectory:
             self.trajectory[-1][key] = value
 
     def observe(self) -> Observation:
-        obs = self._sensor.observe()
+        obs = self._shift_obs(self._sensor.observe())
         self.last_observation = obs
         return obs
 
     def step(self, motion: Motion) -> Observation:
         if len(self.trajectory) - 1 >= self.max_steps:
             raise _BudgetExhausted
-        obs = self._sensor.step(motion)
+        obs = self._shift_obs(self._sensor.step(motion))
         self.last_observation = obs
         self.last_rgb = obs.rgb.copy()
         self._record(obs, motion)
@@ -458,7 +489,7 @@ def run_level3_episode(
             descriptor_bytes = 256 + 49152
             early_threshold = float(early_infonce_scale * tau)
             coarse_switch_threshold = float(coarse_switch_scale * tau)
-    elif strategy in {"odom_graded_infonce", "odom_breadcrumbs_graded"}:
+    elif strategy in {"odom_graded_infonce", "odom_breadcrumbs_graded", "odom_learning_walk"}:
         chosen_ckpt = graded_checkpoint if graded_checkpoint is not None else checkpoint
         scorer, tau, checkpoint_path, checkpoint_sha256, checkpoint_file_bytes = (
             _load_neural_scorer("graded_infonce", chosen_ckpt, model_seed)
@@ -500,12 +531,37 @@ def run_level3_episode(
         outbound_displacement_m = 0.0
         outbound_odom_drift_m = 0.0
         controller_info: dict | None = None
+        learning_walk_predictor = None
         breadcrumbs: list[tuple[tuple[float, float], np.ndarray]] = [
             ((0.0, 0.0), home_rgb),
         ]
         last_crumb_odom: tuple[float, float] = (0.0, 0.0)
 
         try:
+            if strategy == "odom_learning_walk":
+                from ..level2.azimuth_vector import execute_learning_walk
+
+                learning_walk_predictor, walk_info = execute_learning_walk(
+                    recorder,
+                    home_rgb,
+                    loop_radius=0.18,
+                    seed=model_seed,
+                    use_pretrained=True,
+                )
+                recorder.zero_odometry_at_nest()
+                recorder.phase = "outbound"
+                if route:
+                    first_turn = float(
+                        (route[0].turn - float(walk_info.get("net_turn_rad", 0.0)) + pi)
+                        % (2.0 * pi)
+                        - pi
+                    )
+                    route = [
+                        Motion(route[0].forward, first_turn),
+                        *route[1:],
+                    ]
+
+            pre_outbound_path = recorder.path_length
             for motion in route:
                 obs = recorder.step(motion)
                 if obs.collision:
@@ -522,7 +578,7 @@ def run_level3_episode(
             else:
                 outbound_completed = True
                 homing_started = True
-                outbound_path_length = recorder.path_length
+                outbound_path_length = recorder.path_length - pre_outbound_path
                 turnaround_pose = arena.true_pose
                 outbound_displacement_m = hypot(
                     turnaround_pose.x - home.x,
@@ -554,8 +610,14 @@ def run_level3_episode(
                     "odom_norm_early",
                     "odom_infonce",
                     "odom_graded_infonce",
+                    "odom_learning_walk",
                 }:
                     early_scorer = None if strategy == "odom_norm" else scorer
+                    eff_ctrl = (
+                        "vector"
+                        if (strategy == "odom_learning_walk" and controller == "probe4")
+                        else controller
+                    )
                     controller_info = hybrid_handoff_return(
                         recorder,
                         home_rgb,
@@ -564,9 +626,10 @@ def run_level3_episode(
                         early_handoff_scorer=early_scorer,
                         early_handoff_threshold=early_threshold,
                         early_handoff_max_odom_radius=early_handoff_max_odom_radius,
-                        controller=controller,
+                        controller=eff_ctrl,
                         step_distance=step_distance,
                         match_threshold=match_threshold,
+                        vector_predictor=learning_walk_predictor,
                     )
                 elif strategy == "odom_coarse_fine":
                     controller_info = coarse_to_fine_return(

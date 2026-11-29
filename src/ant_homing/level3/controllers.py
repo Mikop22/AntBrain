@@ -99,8 +99,10 @@ def _run_visual_controller(
     controller: str,
     step_distance: float,
     match_threshold: float,
+    vector_predictor: object | None = None,
 ) -> str:
     _validate_controller(controller)
+    extra_kw = {"vector_predictor": vector_predictor} if vector_predictor is not None else {}
     if controller == "probe4":
         result = probe4_home(
             agent,
@@ -126,6 +128,7 @@ def _run_visual_controller(
             scorer=scorer,
             step_distance=step_distance,
             match_threshold=match_threshold,
+            **extra_kw,
         )
     elif controller == "simplex":
         simplex_fn = getattr(_level2_controllers, "simplex_home", probe4_home)
@@ -135,6 +138,7 @@ def _run_visual_controller(
             scorer=scorer,
             step_distance=step_distance,
             match_threshold=match_threshold,
+            **extra_kw,
         )
     elif controller == "vector":
         vector_fn = getattr(_level2_controllers, "vector_home", probe4_home)
@@ -144,6 +148,7 @@ def _run_visual_controller(
             scorer=scorer,
             step_distance=step_distance,
             match_threshold=match_threshold,
+            **extra_kw,
         )
     else:
         raise ValueError(f"controller must be one of {VALID_CONTROLLERS}, got {controller!r}")
@@ -207,15 +212,31 @@ def _odometry_approach(
             if watch_score <= early_handoff_threshold:
                 return None, "visual_familiarity", float(r_hat), odom_steps
         heading = atan2(-obs.odometry.y, -obs.odometry.x)
+        step_len = min(step_distance, r_hat)
         step_obs = agent.step(
             Motion(
-                forward=min(step_distance, r_hat),
+                forward=step_len,
                 turn=_turn_to(obs.compass_heading, heading),
             )
         )
         odom_steps += 1
         if step_obs.collision:
-            return "blocked", "none", None, odom_steps
+            recovered = False
+            for offset in (pi / 3.0, -pi / 3.0, pi / 2.0, -pi / 2.0):
+                cur_obs = agent.observe()
+                alt_h = heading + offset
+                try_obs = agent.step(
+                    Motion(
+                        forward=step_len,
+                        turn=_turn_to(cur_obs.compass_heading, alt_h),
+                    )
+                )
+                odom_steps += 1
+                if not try_obs.collision:
+                    recovered = True
+                    break
+            if not recovered:
+                return "blocked", "none", None, odom_steps
 
 
 def odometry_return(
@@ -309,6 +330,7 @@ def hybrid_handoff_return(
     controller: str = "probe4",
     step_distance: float = 0.15,
     match_threshold: float = 0.0,
+    vector_predictor: object | None = None,
 ) -> dict:
     """Follow dead reckoning into the home vicinity, then hand off to visual homing."""
     _validate_controller(controller)
@@ -350,6 +372,7 @@ def hybrid_handoff_return(
         controller=controller,
         step_distance=step_distance,
         match_threshold=match_threshold,
+        vector_predictor=vector_predictor,
     )
     return _result_dict(
         stop_reason=stop_reason,

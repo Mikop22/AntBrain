@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .simulation import Arena, SimConfig
 
 PHASE_COLORS = {
+    "learning_walk": "#db2777",
     "outbound": "#2563eb",
     "odometry_return": "#7c3aed",
     "coarse_homing": "#0891b2",
@@ -129,6 +130,8 @@ def _phase_label(
         return "Coarse-to-Fine Switch: starting 0.10 m pixel vernier homing"
     phase = record["phase"]
     reversing = bool(action and action["forward"] < 0)
+    if phase == "learning_walk":
+        return "Learning Walk (PI -> Vision): calibrating azimuthal home vector"
     if phase == "outbound":
         if summary.get("strategy"):
             return "Outbound Foraging: following meandering route"

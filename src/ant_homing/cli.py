@@ -23,7 +23,7 @@ LEVEL3_STRATEGIES = (
     "odom_coarse_fine",
     "odom_graded_infonce",
 )
-ALL_LEVEL3_STRATEGIES = (*LEVEL3_STRATEGIES, "odom_breadcrumbs_graded")
+ALL_LEVEL3_STRATEGIES = (*LEVEL3_STRATEGIES, "odom_breadcrumbs_graded", "odom_learning_walk")
 ALL_METHODS = (*LEGACY_METHODS, *ALL_LEVEL3_STRATEGIES)
 
 

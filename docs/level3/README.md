@@ -82,6 +82,9 @@ In addition to `probe4` (4-way out-and-back `+` crosshairs) and `klinotaxis` (1D
 2. **Idea 2 — `vector` (`vector_home` + `AzimuthalVectorNet`)**: 1-shot 2D home-bearing and radial distance prediction directly from the `32`-bin circular azimuthal feature rings of `GradedInfoNCEEncoder` (`models/level2/azimuth-vector-seed-0.pt`, `10.5°` median angular error on `clean`, `13.5°` on `combined`), walking in a smooth, direct curve into the nest with adaptive step length.
 3. **Idea 3 — `simplex` (`simplex_home`)**: Forward-only 3-point triangular 2D plane gradient estimation over sliding local odometry vertices with azimuthal regularization and best-vertex recovery.
 4. **Idea 4 — `odom_breadcrumbs_graded` (`breadcrumb_return`)**: Drops up to 3 compact `256 B` route snapshots (`1,024 B` total including home) every `0.45 m` outbound, re-anchoring odometry drift on intermediate breadcrumbs via visual shortcuts or drift recovery.
+5. **Idea 5 — Self-Supervised Learning Walk (`collect_learning_walk_pairs`, `execute_learning_walk`, `odom_learning_walk`)**:
+   - **Self-supervised training (`supervision="learning_walk"`)**: Instead of training `AzimuthalVectorNet` with oracle ground-truth `true_pose` displacements, the ant executes short 3-step physical learning walks under `moderate` odometry drift (`pi_teacher_median_deg = 3.24°`, radial MAE `0.068 m`) and trains **100% on its own noisy short-range `obs.odometry` labels**, achieving **`10.35°` clean** and **`13.98°` combined** median validation angular error against true home vectors.
+   - **Live in-episode Phase 0 Learning Walk (`odom_learning_walk`)**: At `t = 0..8` ([GIF](controllers_showcase/learning_walk/replay.gif) · [HTML](controllers_showcase/learning_walk/replay.html)), the ant executes a 4-petal learning walk (`0.18 m` radius, magenta) around the nest entrance to fit an online nest-specific ridge calibrator from its own short-range `obs.odometry` before departing on the `2.40 m` foraging trip (`0.039 m` final error on Scene 604; `84.4%` success / `0.080 m` median error across all 96 held-out episodes).
 
 ![Movement patterns compared side-by-side on Scene 604](controllers_showcase/comparison.gif)
 
@@ -92,12 +95,13 @@ In addition to `probe4` (4-way out-and-back `+` crosshairs) and `klinotaxis` (1D
 | Baseline `+` probing | `odom_graded_infonce` | `probe4` | 80.2% | 0.105 m | 64.2 | 10.23 m | 93.8% | 66.7% | 0.160 m |
 | Baseline 1D weave | `odom_graded_infonce` | `klinotaxis` | 55.2% | 0.223 m | 40.2 | 5.21 m | 70.8% | 39.6% | 0.285 m |
 | **Idea 1: Rotational arc scan** | `odom_graded_infonce` | `tropotaxis` | **93.8%** | 0.149 m | 47.4 | 5.97 m | **100.0%** | **87.5%** | 0.163 m |
-| **Idea 2: 1-shot azimuthal vector** | `odom_graded_infonce` | `vector` | **99.0%** | **0.087 m** | **32.9** | **4.86 m** | **100.0%** | **97.9%** | **0.098 m** |
+| **Idea 2: 1-shot azimuthal vector (self-supervised)** | `odom_graded_infonce` | `vector` | **96.9%** | **0.079 m** | **32.5** | **4.91 m** | **95.8%** | **97.9%** | **0.078 m** |
 | **Idea 3: 3-point triangular simplex** | `odom_graded_infonce` | `simplex` | **96.9%** | 0.145 m | 40.9 | 5.49 m | **100.0%** | **93.8%** | 0.175 m |
 | **Idea 4: Route breadcrumbs + `probe4`** | `odom_breadcrumbs_graded` | `probe4` | 75.0% | 0.113 m | 66.0 | 10.49 m | 91.7% | 58.3% | 0.198 m |
 | **Ideas 2 + 4: Route breadcrumbs + `vector`** | `odom_breadcrumbs_graded` | `vector` | **96.9%** | **0.082 m** | 33.9 | 4.95 m | **100.0%** | **93.8%** | **0.093 m** |
+| **Idea 5: Live Phase 0 Learning Walk + `vector`** | `odom_learning_walk` | `vector` | **84.4%** | **0.080 m** | 56.3 | 7.82 m | 83.3% | **85.4%** | **0.086 m** |
 
-[Interactive side-by-side controller comparison (HTML)](controllers_showcase/comparison.html)
+[Interactive side-by-side controller comparison (HTML)](controllers_showcase/comparison.html) · [Live Phase 0 Learning Walk Replay (HTML)](controllers_showcase/learning_walk/replay.html)
 
 ## Reproducing
 

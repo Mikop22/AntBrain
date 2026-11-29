@@ -131,7 +131,7 @@ def _ensure_graded_checkpoint(tmp_path: Path) -> Path | None:
 def test_valid_controllers_and_all_strategies_constants():
     assert VALID_CONTROLLERS == ("probe4", "klinotaxis", "tropotaxis", "simplex", "vector")
     assert len(STRATEGIES) == 7
-    assert ALL_STRATEGIES == (*STRATEGIES, "odom_breadcrumbs_graded")
+    assert ALL_STRATEGIES == (*STRATEGIES, "odom_breadcrumbs_graded", "odom_learning_walk")
 
 
 @pytest.mark.parametrize("controller", VALID_CONTROLLERS)
@@ -256,3 +256,30 @@ def test_run_level3_episode_with_odom_breadcrumbs_graded(tmp_path: Path):
     )
     assert set(report["aggregate"]) == {"odometry_only", "odom_breadcrumbs_graded"}
     assert "odom_breadcrumbs_graded" in report["paired_vs_reference"]
+
+
+def test_execute_learning_walk_and_odom_learning_walk_episode(tmp_path: Path):
+    from ant_homing.level2.azimuth_vector import execute_learning_walk
+
+    home_rgb = _synthetic_rgb(0.0, 0.0)
+    agent = StrictBreadcrumbAgent(0.0, 0.0)
+    predictor, walk_info = execute_learning_walk(agent, home_rgb, loop_radius=0.18)
+    assert walk_info["learning_walk_steps"] == 8
+    assert walk_info["online_calibrated"] is True
+    assert all(p == "learning_walk" for p in agent.phases_by_step)
+    bearing, dist_m, dissim = predictor(_synthetic_rgb(0.25, 0.10), home_rgb)
+    assert np.isfinite([bearing, dist_m, dissim]).all()
+
+    graded_ckpt = _ensure_graded_checkpoint(tmp_path)
+    ep = run_level3_episode(
+        SimConfig(seed=604),
+        "odom_learning_walk",
+        noise="moderate",
+        condition="combined",
+        compass_std_deg=3.0,
+        max_steps=110,
+        graded_checkpoint=graded_ckpt,
+    )
+    assert ep["summary"]["strategy"] == "odom_learning_walk"
+    assert ep["summary"]["success"] is True
+    assert any(rec["phase"] == "learning_walk" for rec in ep["trajectory"])
