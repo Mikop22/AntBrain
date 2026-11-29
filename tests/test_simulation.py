@@ -128,7 +128,55 @@ def test_invalid_poses_actions_and_closed_arena_fail_explicitly():
         arena.observe()
 
 
-@pytest.mark.parametrize("config", [{"arena_size": 0}, {"camera_size": 0}, {"seed": -1}])
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"arena_size": 0},
+        {"camera_size": 0},
+        {"seed": -1},
+        {"cluttered_interior": 1},
+        {"cluttered_interior": "yes"},
+    ],
+)
 def test_invalid_config_fails_before_rendering(config):
     with pytest.raises(ValueError):
         SimConfig(**config)
+
+
+def test_cluttered_interior_places_obstacles_closer_to_origin_without_altering_default():
+    with (
+        Arena(SimConfig(seed=11, arena_size=8.0, landmark_count=24)) as clear,
+        Arena(
+            SimConfig(seed=11, arena_size=8.0, landmark_count=24, cluttered_interior=True)
+        ) as cluttered,
+    ):
+        clear_radii = [hypot((x0 + x1) / 2, (y0 + y1) / 2) for x0, x1, y0, y1 in clear._obstacles]
+        cluttered_radii = [
+            hypot((x0 + x1) / 2, (y0 + y1) / 2) for x0, x1, y0, y1 in cluttered._obstacles
+        ]
+        assert min(clear_radii) >= 2.60
+        assert min(cluttered_radii) < 1.65
+
+
+def test_observe_compass_offset_shifts_camera_bearings_and_heading(monkeypatch):
+    with Arena(SimConfig(seed=5)) as arena:
+        arena.reset(Pose(0.0, 0.0, 0.4))
+        bearings = []
+
+        def track_render(eye, target, up, size, fov=90):
+            bearings.append(atan2(target[1] - eye[1], target[0] - eye[0]))
+            return np.zeros((size, size, 3), dtype=np.uint8)
+
+        monkeypatch.setattr(arena, "_render", track_render)
+        offset = 0.25
+        obs = arena.observe(compass_offset=offset)
+        expected = [
+            0.25,
+            -pi / 2 + 0.25,
+            ((pi + 0.25 + pi) % (2 * pi)) - pi,
+            pi / 2 + 0.25,
+        ]
+        assert bearings == pytest.approx(expected)
+        assert obs.compass_heading == pytest.approx(0.65)
+        with pytest.raises(ValueError, match="compass_offset"):
+            arena.observe(compass_offset=float("nan"))
