@@ -1,0 +1,145 @@
+{
+  "format_version": 1,
+  "dataset_sha256": "3c3cc0074165344c52849bfb4779bef7fea951383a4691cee6a758315b8663b6",
+  "camera_convention": "compass-east-south-west-north-v1",
+  "image_shape": [
+    32,
+    128,
+    3
+  ],
+  "scene_seeds": {
+    "train": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ],
+    "val": [
+      200,
+      201,
+      202,
+      203,
+      204,
+      205,
+      206,
+      207
+    ]
+  },
+  "retrieval_tolerance_m": 0.25,
+  "familiar_query_max_radius_m": 0.2,
+  "unfamiliar_min_distance_m": 0.6,
+  "threshold_calibration": "validation familiar-query (r <= 0.20 m) 95th squared-distance percentile",
+  "frozen_at_utc": "2026-11-29T17:59:05.342973+00:00",
+  "provenance": {
+    "python": "3.11.17",
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.39",
+    "packages": {
+      "ant-homing-sim": "0.1.0",
+      "numpy": "2.4.6",
+      "pybullet": "3.2.7",
+      "pillow": "12.3.0",
+      "torch": "2.6.0+cpu"
+    }
+  },
+  "models": {
+    "graded_infonce": {
+      "module": "ant_homing.level2.graded_infonce",
+      "descriptor_dimension": 64,
+      "descriptor_bytes": 256,
+      "parameter_count": 43388,
+      "model_state_bytes": 173552,
+      "temperature": 0.1,
+      "loss_configuration": {
+        "temperature": 0.1,
+        "margin_12": 0.08,
+        "margin_23": 0.15,
+        "outer_boundary_margin": 0.1,
+        "outer_shell_step_m": 0.25,
+        "outer_shell_margin": 0.06,
+        "close_negative_guard_m": 0.55,
+        "huber_delta": 0.2,
+        "rank_loss_weight": 4.0,
+        "huber_loss_weight": 6.0,
+        "target_schedule": "1.20 * min(r, 0.60) + 0.60 * clamp(r - 0.60, 0.0, 1.60)"
+      },
+      "optimizer": {
+        "type": "AdamW",
+        "lr": 0.002,
+        "weight_decay": 0.0001,
+        "scheduler": "CosineAnnealingLR",
+        "epochs": 24,
+        "batches_per_scene": 1
+      },
+      "val_recall_at_1_mean": 0.9995659722222222,
+      "val_familiarity_auroc_mean": 0.9984718605324074,
+      "val_familiar_acceptance_mean": 0.9505208333333334,
+      "val_unfamiliar_false_acceptance_mean": 0.001736111111111111,
+      "val_radial_monotonicity_mean": 0.9505208333333334,
+      "val_radial_spearman_mean": 0.9383317637223887,
+      "checkpoints": [
+        {
+          "seed": 0,
+          "checkpoint": "models/level2/graded-infonce-seed-0.pt",
+          "sha256": "b8e2cf4e0ec5892a5b21d3842a5cc08a584550b829e42e30bbff1fd5a67ef18e",
+          "selected_epoch": 16,
+          "threshold": 0.38916051387786865,
+          "val_recall_at_1": 1.0,
+          "val_recall_at_5": 1.0,
+          "val_familiarity_auroc": 0.9986843532986112,
+          "val_familiar_acceptance": 0.9505208333333334,
+          "val_unfamiliar_false_acceptance": 0.0,
+          "val_radial_monotonicity": 0.9479166666666666,
+          "val_radial_spearman": 0.9396115169552669
+        },
+        {
+          "seed": 1,
+          "checkpoint": "models/level2/graded-infonce-seed-1.pt",
+          "sha256": "966e6cafbb8bbc959d2316d5e687cddd78d808ed3bf4078e6ddceddfd3c64755",
+          "selected_epoch": 16,
+          "threshold": 0.3649775981903076,
+          "val_recall_at_1": 1.0,
+          "val_recall_at_5": 1.0,
+          "val_familiarity_auroc": 0.99884033203125,
+          "val_familiar_acceptance": 0.9505208333333334,
+          "val_unfamiliar_false_acceptance": 0.0,
+          "val_radial_monotonicity": 0.9557291666666666,
+          "val_radial_spearman": 0.9423204399766899
+        },
+        {
+          "seed": 2,
+          "checkpoint": "models/level2/graded-infonce-seed-2.pt",
+          "sha256": "d0bbc847a1114699b9ae91fb5506dd478d3359c3f8d96fb3a36f6d14cece3fe4",
+          "selected_epoch": 17,
+          "threshold": 0.3692903518676758,
+          "val_recall_at_1": 0.9986979166666666,
+          "val_recall_at_5": 1.0,
+          "val_familiarity_auroc": 0.997890896267361,
+          "val_familiar_acceptance": 0.9505208333333334,
+          "val_unfamiliar_false_acceptance": 0.005208333333333333,
+          "val_radial_monotonicity": 0.9479166666666666,
+          "val_radial_spearman": 0.9330633342352094
+        }
+      ]
+    }
+  }
+}
