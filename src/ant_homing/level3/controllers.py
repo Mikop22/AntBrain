@@ -9,7 +9,7 @@ transitions and handoff events without exposing true coordinates.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from math import atan2, hypot, pi
+from math import atan2, cos, hypot, pi, sin
 
 import numpy as np
 
@@ -213,10 +213,18 @@ def _odometry_approach(
                 return None, "visual_familiarity", float(r_hat), odom_steps
         heading = atan2(-obs.odometry.y, -obs.odometry.x)
         step_len = min(step_distance, r_hat)
+        # obs.odometry integrates along obs.odometry.yaw; when long-route heading bias
+        # rotates odometry.yaw far from compass_heading, steering odometry.yaw directly
+        # guarantees r_hat decreases monotonically to handoff_radius.
+        ref_yaw = (
+            obs.odometry.yaw
+            if abs(_turn_to(obs.compass_heading, obs.odometry.yaw)) > 0.35
+            else obs.compass_heading
+        )
         step_obs = agent.step(
             Motion(
                 forward=step_len,
-                turn=_turn_to(obs.compass_heading, heading),
+                turn=_turn_to(ref_yaw, heading),
             )
         )
         odom_steps += 1
@@ -642,6 +650,70 @@ def breadcrumb_return(
                             breadcrumbs_stored=num_crumbs,
                         )
                     continue
+
+                # Long-range drift fallback: Muller-Wehner expanding search spiral checking W_0..W_K
+                if home_score > familiar_threshold * 1.20 and num_crumbs > 4:
+                    _set_phase(agent, "coarse_homing")
+                    spiral_center_x = float(obs.odometry.x)
+                    spiral_center_y = float(obs.odometry.y)
+                    found_home = False
+                    found_crumb: int | None = None
+                    for sp_idx in range(1, 25):
+                        sp_r = 0.22 * (sp_idx**0.72)
+                        sp_angle = sp_idx * (2.0 * pi / 5.5)
+                        tx = spiral_center_x + sp_r * cos(sp_angle)
+                        ty = spiral_center_y + sp_r * sin(sp_angle)
+                        cur_sp = agent.observe()
+                        sdx = tx - float(cur_sp.odometry.x)
+                        sdy = ty - float(cur_sp.odometry.y)
+                        sh = atan2(sdy, sdx)
+                        slen = min(step_distance * 1.35, max(0.08, hypot(sdx, sdy)))
+                        sp_obs = agent.step(
+                            Motion(float(slen), _turn_to(cur_sp.compass_heading, sh))
+                        )
+                        coarse_steps += 1
+                        if sp_obs.collision:
+                            for off in (pi / 2.0, -pi / 2.0, pi):
+                                c_now = agent.observe()
+                                try_sp = agent.step(
+                                    Motion(
+                                        float(step_distance),
+                                        _turn_to(c_now.compass_heading, sh + off),
+                                    )
+                                )
+                                coarse_steps += 1
+                                if not try_sp.collision:
+                                    sp_obs = try_sp
+                                    break
+                        hm_s = float(scorer(sp_obs.rgb, home_rgb))
+                        if np.isfinite(hm_s) and hm_s <= familiar_threshold * 1.08:
+                            found_home = True
+                            break
+                        for j in range(1, num_crumbs):
+                            if j in visited_waypoints:
+                                continue
+                            _, wp_rgb = crumb_list[j]
+                            wp_s = float(scorer(sp_obs.rgb, wp_rgb))
+                            if np.isfinite(wp_s) and wp_s <= familiar_threshold * 0.92:
+                                found_crumb = j
+                                break
+                        if found_crumb is not None:
+                            break
+                    if found_crumb is not None and not found_home:
+                        visited_waypoints.add(found_crumb)
+                        err = _anchor_and_advance(found_crumb, trigger="spiral_breadcrumb_capture")
+                        if err is not None:
+                            return _result_dict(
+                                stop_reason=err,
+                                handoff_trigger="none",
+                                handoff_odom_radius=None,
+                                odom_steps=odom_steps,
+                                visual_steps=coarse_steps,
+                                coarse_steps=coarse_steps,
+                                fine_steps=0,
+                                breadcrumbs_stored=num_crumbs,
+                            )
+                        continue
             handoff_trigger = "odometry_radius"
             handoff_r_hat = float(r_hat)
             break
@@ -653,7 +725,10 @@ def breadcrumb_return(
                     continue
                 wp_pos, wp_rgb = crumb_list[j]
                 wp_dist = hypot(eff_x - wp_pos[0], eff_y - wp_pos[1])
-                if wp_dist <= 0.45 and hypot(wp_pos[0], wp_pos[1]) < r_hat:
+                if (
+                    wp_dist <= (0.75 if num_crumbs > 4 else 0.45)
+                    and hypot(wp_pos[0], wp_pos[1]) < r_hat
+                ):
                     wp_score = float(scorer(obs.rgb, wp_rgb))
                     if not np.isfinite(wp_score):
                         return _result_dict(
@@ -666,7 +741,11 @@ def breadcrumb_return(
                             fine_steps=0,
                             breadcrumbs_stored=num_crumbs,
                         )
-                    if wp_score <= familiar_threshold * 0.75 and wp_score < home_score - 0.04:
+                    thresh_scale = 0.90 if num_crumbs > 4 else 0.75
+                    if (
+                        wp_score <= familiar_threshold * thresh_scale
+                        and wp_score < home_score - 0.03
+                    ):
                         shortcut_idx = j
                         break
 
@@ -686,30 +765,82 @@ def breadcrumb_return(
                     )
                 continue
 
-        dx = -eff_x
-        dy = -eff_y
-        step_len = min(step_distance, r_hat)
+        # On long routes (num_crumbs > 4), guide return through intermediate breadcrumbs
+        # so cumulative drift is reset every ~0.9 m instead of compounding over 6+ metres.
+        if num_crumbs > 4 and current_target >= 1:
+            while current_target >= 1 and current_target in visited_waypoints:
+                current_target -= 1
+        if num_crumbs > 4 and current_target >= 1:
+            target_pos, _ = crumb_list[current_target]
+            dist_to_wp = hypot(eff_x - target_pos[0], eff_y - target_pos[1])
+            if dist_to_wp <= 0.30:
+                visited_waypoints.add(current_target)
+                err = _anchor_and_advance(current_target, trigger="odometry_waypoint")
+                if err is not None:
+                    return _result_dict(
+                        stop_reason=err,
+                        handoff_trigger="none",
+                        handoff_odom_radius=None,
+                        odom_steps=odom_steps,
+                        visual_steps=coarse_steps,
+                        coarse_steps=coarse_steps,
+                        fine_steps=0,
+                        breadcrumbs_stored=num_crumbs,
+                    )
+                continue
+            dx = target_pos[0] - eff_x
+            dy = target_pos[1] - eff_y
+            step_len = min(step_distance, dist_to_wp)
+        else:
+            dx = -eff_x
+            dy = -eff_y
+            step_len = min(step_distance, r_hat)
 
         heading = atan2(dy, dx)
+        ref_yaw = (
+            obs.odometry.yaw
+            if abs(_turn_to(obs.compass_heading, obs.odometry.yaw)) > 0.35
+            else obs.compass_heading
+        )
         _set_phase(agent, "odometry_return")
         step_obs = agent.step(
             Motion(
                 forward=float(step_len),
-                turn=_turn_to(obs.compass_heading, heading),
+                turn=_turn_to(ref_yaw, heading),
             )
         )
         odom_steps += 1
         if step_obs.collision:
-            return _result_dict(
-                stop_reason="blocked",
-                handoff_trigger="none",
-                handoff_odom_radius=None,
-                odom_steps=odom_steps,
-                visual_steps=coarse_steps,
-                coarse_steps=coarse_steps,
-                fine_steps=0,
-                breadcrumbs_stored=num_crumbs,
-            )
+            recovered = False
+            for offset in (pi / 3.0, -pi / 3.0, pi / 2.0, -pi / 2.0):
+                cur_obs = agent.observe()
+                cur_ref_yaw = (
+                    cur_obs.odometry.yaw
+                    if abs(_turn_to(cur_obs.compass_heading, cur_obs.odometry.yaw)) > 0.35
+                    else cur_obs.compass_heading
+                )
+                alt_h = heading + offset
+                try_obs = agent.step(
+                    Motion(
+                        forward=float(step_len),
+                        turn=_turn_to(cur_ref_yaw, alt_h),
+                    )
+                )
+                odom_steps += 1
+                if not try_obs.collision:
+                    recovered = True
+                    break
+            if not recovered:
+                return _result_dict(
+                    stop_reason="blocked",
+                    handoff_trigger="none",
+                    handoff_odom_radius=None,
+                    odom_steps=odom_steps,
+                    visual_steps=coarse_steps,
+                    coarse_steps=coarse_steps,
+                    fine_steps=0,
+                    breadcrumbs_stored=num_crumbs,
+                )
 
     assert handoff_r_hat is not None
     _mark_event(

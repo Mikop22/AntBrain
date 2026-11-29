@@ -103,6 +103,27 @@ In addition to `probe4` (4-way out-and-back `+` crosshairs) and `klinotaxis` (1D
 
 [Interactive side-by-side controller comparison (HTML)](controllers_showcase/comparison.html) · [Live Phase 0 Learning Walk Replay (HTML)](controllers_showcase/learning_walk/replay.html)
 
+## Scaling Up: `12 m × 12 m` Cluttered Arena & `6.0 m` Outbound Foraging Route
+
+When the arena is scaled to `12.0 m × 12.0 m` (`32` pillars, `cluttered_interior=True`) and the outbound foraging walk is extended to `30` steps of `0.20 m` (`6.0 m` outbound path, `~3.8 m` Euclidean displacement from home), two distinct failure modes emerge across 48 held-out episodes (scenes `600..611`, `moderate` + `heavy` noise, `clean` + `combined` perturbations, `3°` compass std):
+
+1. **Idiothetic (leg-turn summation) path integration collapses (`0.0%` success, `2.93 m` median error):** Over 30+ steps, systematic heading bias (`0.025–0.035 rad/step`) rotates `odometry.yaw` past `54°–90°`, curling the dead-reckoned trajectory far outside the nest's visual catchment basin.
+2. **Compass-stabilized path integration ($\Delta s_t \cos\theta_{\text{compass}}, \Delta s_t \sin\theta_{\text{compass}}$) + Multi-Snapshot Breadcrumbs reaches `100.0%` success:** Integrating noisy step lengths along the sky compass bounds return drift to `~0.4–0.9 m` (`4.2%` success without vision), where single-snapshot `vector` homing reaches **`87.5%` success (`0.077 m` median error)** and **Multi-Snapshot Route Breadcrumbs (`11 × 256 B = 2.8 KB`) + `vector` reaches `100.0%` success (`48 / 48` episodes, `0.066 m` median error)**.
+
+![12m Arena / 6.0m Route comparison](long_range_showcase/comparison.gif)
+
+| Long-Range Method (`12 m` Arena, `6.0 m` Route) | Snapshots | Overall Success | Median Error | Mean Steps | `clean` Success | `combined` Success | `combined` Median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1. Idiothetic PI + `vector` (no compass PI) | 1 (`256 B`) | 0.0% | 2.930 m | 90.5 | 0.0% | 0.0% | 2.851 m |
+| 2. Compass PI Only (no vision) | 0 (`0 B`) | 4.2% | 2.131 m | 44.5 | 4.2% | 4.2% | 2.131 m |
+| 3. Compass PI + Normalized Pixels (`probe4`) | 1 (`49 KB`) | 75.0% | 0.069 m | 94.4 | 79.2% | 70.8% | 0.083 m |
+| 4. Compass PI + Graded InfoNCE (`probe4`) | 1 (`256 B`) | 83.3% | 0.092 m | 95.5 | 83.3% | 83.3% | 0.087 m |
+| 5. Compass PI + Graded InfoNCE (`simplex`) | 1 (`256 B`) | 85.4% | 0.135 m | 80.0 | 87.5% | 83.3% | 0.138 m |
+| 6. Compass PI + Graded InfoNCE (1-Snap `vector`) | 1 (`256 B`) | 87.5% | 0.077 m | **74.5** | 87.5% | 87.5% | 0.085 m |
+| **7. Compass PI + Route Breadcrumbs + `vector`** | **11 (`2.8 KB`)** | **100.0%** | **0.066 m** | 112.3 | **100.0%** | **100.0%** | **0.091 m** |
+
+[Interactive 12 m Arena / 6.0 m Route Comparison (HTML)](long_range_showcase/comparison.html)
+
 ## Reproducing
 
 ```bash

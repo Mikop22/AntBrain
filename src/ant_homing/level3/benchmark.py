@@ -562,12 +562,13 @@ def run_level3_episode(
                     ]
 
             pre_outbound_path = recorder.path_length
+            max_crumbs = max(4, (len(route) + 2) // 3)
             for motion in route:
                 obs = recorder.step(motion)
                 if obs.collision:
                     stop_reason = "outbound_blocked"
                     break
-                if strategy == "odom_breadcrumbs_graded" and len(breadcrumbs) < 4:
+                if strategy == "odom_breadcrumbs_graded" and len(breadcrumbs) < max_crumbs:
                     odom_xy = (float(obs.odometry.x), float(obs.odometry.y))
                     if (
                         hypot(odom_xy[0] - last_crumb_odom[0], odom_xy[1] - last_crumb_odom[1])
