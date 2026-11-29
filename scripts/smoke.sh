@@ -16,4 +16,6 @@ ant_sim_python="$ant_sim_root/.venv/bin/python"
 "$ant_sim_python" -m ant_homing demo --method normalized --output "$ant_sim_output/normalized-demo"
 "$ant_sim_python" -m ant_homing demo --method infonce --output "$ant_sim_output/infonce-demo"
 "$ant_sim_python" -m ant_homing benchmark --seeds 0,1 --noise configs/noise-mild.json --output "$ant_sim_output/benchmark"
+"$ant_sim_python" -m ant_homing compare --seed 604 --noise-preset moderate --condition combined \
+  --strategies odometry_only,odom_graded_infonce --max-steps 60 --max-frames 24 --output "$ant_sim_output/level3-compare"
 echo "Smoke workflow completed. Inspect $ant_sim_output for artifacts."

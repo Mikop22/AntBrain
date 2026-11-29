@@ -85,3 +85,56 @@ def test_custom_route_and_independent_noise_seed_are_recorded(tmp_path):
     summary = json.loads((output / "summary.json").read_text())
     assert summary["noise"]["seed"] == 23
     assert summary["outbound_route"] == [{"forward": 0.31, "turn": 0.2}]
+
+
+def test_level3_demo_and_compare_cli_wire_strategies_and_replays(tmp_path):
+    demo_out = tmp_path / "l3-demo"
+    assert (
+        main(
+            [
+                "demo",
+                "--method",
+                "odom_coarse_fine",
+                "--seed",
+                "600",
+                "--noise-preset",
+                "moderate",
+                "--condition",
+                "exposure",
+                "--max-steps",
+                "40",
+                "--output",
+                str(demo_out),
+            ]
+        )
+        == 0
+    )
+    summary = json.loads((demo_out / "summary.json").read_text())
+    assert summary["strategy"] == "odom_coarse_fine"
+    assert summary["condition"] == "exposure"
+    assert (demo_out / "replay.gif").stat().st_size > 200
+    assert (demo_out / "replay.html").stat().st_size > 200
+
+    comp_out = tmp_path / "l3-compare"
+    assert (
+        main(
+            [
+                "compare",
+                "--seed",
+                "600",
+                "--noise-preset",
+                "mild",
+                "--strategies",
+                "odometry_only,odom_infonce",
+                "--max-steps",
+                "30",
+                "--output",
+                str(comp_out),
+            ]
+        )
+        == 0
+    )
+    assert (comp_out / "comparison.gif").stat().st_size > 200
+    assert (comp_out / "comparison.html").stat().st_size > 200
+    assert (comp_out / "odometry_only" / "replay.gif").stat().st_size > 200
+    assert (comp_out / "odom_infonce" / "replay.html").stat().st_size > 200

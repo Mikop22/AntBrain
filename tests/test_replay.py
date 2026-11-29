@@ -5,7 +5,12 @@ import pytest
 from PIL import Image
 
 from ant_homing.navigation import run_episode
-from ant_homing.replay import _display_indices, project_overhead, write_replay
+from ant_homing.replay import (
+    _display_indices,
+    project_overhead,
+    write_replay,
+    write_strategy_comparison,
+)
 from ant_homing.simulation import SimConfig
 
 
@@ -25,7 +30,7 @@ def test_replay_contains_every_action_and_standalone_controls(tmp_path):
         assert animation.size == (1120, 820)
     html = (tmp_path / "replay.html").read_text()
     assert 'id="seek"' in html and 'id="play"' in html
-    assert "FRAME_DATA" not in html and "data:image/png;base64," in html
+    assert "FRAME_DATA" not in html and "data:image/webp;base64," in html
     assert "Recorded actions, not a live controller" in html
     result["frames"].pop()
     with pytest.raises(ValueError, match="one camera frame"):
@@ -72,3 +77,38 @@ def test_ideal_replay_uses_dynamic_overview_and_explicit_showcase_labels(tmp_pat
     result["overview_frames"].pop()
     with pytest.raises(ValueError, match="one overview frame"):
         write_replay(result, tmp_path)
+
+
+def test_level3_replay_highlights_handoff_coarse_fine_and_comparison(tmp_path):
+    result = run_episode(SimConfig(seed=3), max_steps=5, method="normalized", capture_frames=True)
+    result["summary"]["strategy"] = "odom_coarse_fine"
+    result["summary"]["method"] = "odom_coarse_fine"
+    result["summary"]["condition"] = "combined"
+    result["summary"]["handoff_trigger"] = "visual_familiarity"
+    phases = [
+        "outbound",
+        "outbound",
+        "odometry_return",
+        "coarse_homing",
+        "fine_homing",
+        "fine_homing",
+    ]
+    for idx, rec in enumerate(result["trajectory"]):
+        rec["phase"] = phases[idx]
+    result["trajectory"][3]["handoff_event"] = {"trigger": "visual_familiarity"}
+    result["trajectory"][4]["coarse_switch_event"] = True
+
+    ep_dir = tmp_path / "l3"
+    ep_dir.mkdir()
+    write_replay(result, ep_dir)
+    html = (ep_dir / "replay.html").read_text()
+    assert "Handoff Point (visual familiarity)" in html
+    assert "Coarse-to-Fine Switch" in html
+    assert "Outbound Foraging" in html
+
+    comp_dir = tmp_path / "comp"
+    paths = write_strategy_comparison({"odom_coarse_fine": result}, comp_dir)
+    assert (comp_dir / "comparison.gif").stat().st_size > 200
+    assert (comp_dir / "comparison.png").stat().st_size > 200
+    assert "odom_coarse_fine" in (comp_dir / "comparison.html").read_text()
+    assert paths["gif"].endswith("comparison.gif")

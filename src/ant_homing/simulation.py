@@ -45,13 +45,24 @@ class SimConfig:
     camera_height: float = 0.30
     agent_radius: float = 0.12
     landmark_count: int = 14
+    cluttered_interior: bool = False
 
     def __post_init__(self) -> None:
-        if not isinstance(self.seed, int) or self.seed < 0:
+        if not isinstance(self.cluttered_interior, bool):
+            raise ValueError("cluttered_interior must be a boolean")  # noqa: TRY004 -- SimConfig contract
+        if not isinstance(self.seed, int) or isinstance(self.seed, bool) or self.seed < 0:
             raise ValueError("seed must be a nonnegative integer")
-        if not isinstance(self.camera_size, int) or self.camera_size < 8:
+        if (
+            not isinstance(self.camera_size, int)
+            or isinstance(self.camera_size, bool)
+            or self.camera_size < 8
+        ):
             raise ValueError("camera_size must be an integer of at least 8")
-        if not isinstance(self.landmark_count, int) or self.landmark_count < 0:
+        if (
+            not isinstance(self.landmark_count, int)
+            or isinstance(self.landmark_count, bool)
+            or self.landmark_count < 0
+        ):
             raise ValueError("landmark_count must be nonnegative")
         if (
             not np.isfinite([self.arena_size, self.camera_height, self.agent_radius]).all()
@@ -164,10 +175,11 @@ class Arena:
             ]
         ):
             self._box([x, y, 0.65], [hx, hy, 0.65], wall_colors[i])
+        inner_radius = 0.65 if self.config.cluttered_interior else max(1.65, half * 0.65)
         for i in range(self.config.landmark_count):
             angle = 2 * pi * (i + rng.uniform(-0.28, 0.28)) / max(1, self.config.landmark_count)
             # Keep the default outbound route and local homing probes clear.
-            radius = rng.uniform(max(1.65, half * 0.65), half - 0.33)
+            radius = rng.uniform(inner_radius, half - 0.33)
             x, y = radius * cos(angle), radius * sin(angle)
             hx, hy = rng.uniform(0.10, 0.23, 2)
             height = float(rng.uniform(0.45, 1.15))
@@ -291,20 +303,27 @@ class Arena:
         )
         return np.asarray(result[2], dtype=np.uint8).reshape(size, size, 4)[..., :3].copy()
 
-    def observe(self) -> Observation:
+    def observe(self, compass_offset: float = 0.0) -> Observation:
         self._require_open()
+        if not np.isfinite(compass_offset):
+            raise ValueError("compass_offset must be finite")
+        offset = float(compass_offset)
         eye = [self._pose.x, self._pose.y, self.config.camera_height]
         views = []
-        # Cardinal views are aligned by an ideal external compass. The camera
-        # panorama therefore does not rotate with the agent's body heading.
+        # Cardinal views are aligned by an external compass. When compass_offset
+        # is nonzero, both the camera bearings and reported compass heading shift.
         # PyBullet's right-hand view coordinate makes each image run from
         # heading+45 degrees at left to heading-45 at right. E,S,W,N order
         # therefore gives adjacent seams instead of a scrambled 4-view strip.
-        for yaw in (0.0, -pi / 2, pi, pi / 2):
+        for base_yaw in (0.0, -pi / 2, pi, pi / 2):
+            yaw = base_yaw + offset
             target = [eye[0] + cos(yaw), eye[1] + sin(yaw), eye[2]]
             views.append(self._render(eye, target, [0, 0, 1], self.config.camera_size))
         return Observation(
-            np.concatenate(views, axis=1), self._odometry, self._pose.yaw, self._collision
+            np.concatenate(views, axis=1),
+            self._odometry,
+            _angle(self._pose.yaw + offset),
+            self._collision,
         )
 
     def render_overhead(self, size: int = 384) -> np.ndarray:
