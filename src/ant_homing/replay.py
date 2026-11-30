@@ -884,18 +884,12 @@ def write_minimal_grid(
 
     configs: dict[str, SimConfig] = {}
     backgrounds: dict[str, Image.Image] = {}
-    odom_trails: dict[str, list[dict[str, float]]] = {}
-    handoff_indices: dict[str, int | None] = {}
-    coarse_indices: dict[str, int | None] = {}
 
     for name, ep in episodes.items():
         cfg = SimConfig(**ep["summary"]["config"])
         configs[name] = cfg
         with Arena(cfg) as arena:
             backgrounds[name] = Image.fromarray(arena.render_overhead(size=tile_size))
-        odom_trails[name] = _world_odometry_trail(ep["trajectory"])
-        handoff_indices[name] = _handoff_index(ep["trajectory"], ep["summary"])
-        coarse_indices[name] = _coarse_switch_index(ep["trajectory"], ep["summary"])
 
     max_len = max(len(ep["trajectory"]) for ep in episodes.values())
     num_frames = min(max_len, max(2, max_frames))
@@ -939,23 +933,8 @@ def write_minimal_grid(
                 px, py = project_overhead(p["x"], p["y"], _asize, tile_size)
                 return _tx + px, _ty + py
 
-            otrail = odom_trails[name]
-            for s in range(1, step_idx + 1):
-                draw.line([pt(otrail[s - 1]), pt(otrail[s])], fill="#f59e0b", width=2)
-            for s in range(1, step_idx + 1):
-                c = PHASE_COLORS.get(recs[s]["phase"], "#2563eb")
-                draw.line([pt(recs[s - 1]["true_pose"]), pt(recs[s]["true_pose"])], fill=c, width=2)
-
             hx, hy = pt(home)
             draw.ellipse((hx - 5, hy - 5, hx + 5, hy + 5), outline="#10b981", width=2)
-            h_idx = handoff_indices[name]
-            if h_idx is not None and step_idx >= h_idx:
-                hpx, hpy = pt(recs[h_idx]["true_pose"])
-                _draw_diamond(draw, hpx, hpy, 4, fill="#e11d48")
-            c_idx = coarse_indices[name]
-            if c_idx is not None and step_idx >= c_idx:
-                cpx, cpy = pt(recs[c_idx]["true_pose"])
-                _draw_diamond(draw, cpx, cpy, 3, fill="#0284c7")
             ax, ay = pt(pose)
             _draw_ant(
                 draw,
