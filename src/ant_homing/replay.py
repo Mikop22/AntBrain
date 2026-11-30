@@ -168,16 +168,23 @@ def _draw_diamond(
     draw.polygon(pts, fill=fill, outline=outline)
 
 
+def _ant_scale(arena_size: float, tile_size: float) -> float:
+    """Compute ant sprite scale proportional to the arena's projected pillar width."""
+    px_per_m = tile_size / (2.0 * tan(radians(32)) * arena_size * 0.95)
+    # Physical ant body length ~ 0.14 m (~8.5 units in sprite coordinates)
+    return float(np.clip(px_per_m * 0.14 / 8.5, 0.36, 0.95))
+
+
 def _draw_ant(
     draw: ImageDraw.ImageDraw,
     x: float,
     y: float,
     yaw: float,
     *,
-    scale: float = 1.0,
+    scale: float = 0.65,
     step: int = 0,
 ) -> None:
-    """Draw a top-down articulated ant sprite (abdomen, thorax, head, 6 legs, 2 antennae)."""
+    """Draw a top-down articulated ant sprite proportional to the physical pillars."""
     c = cos(yaw)
     s = sin(yaw)
 
@@ -190,40 +197,40 @@ def _draw_ant(
     # 6 articulated legs with alternating gait swing
     for side in (-1.0, 1.0):
         for row_idx, (bx, tx, ty) in enumerate(
-            ((-1.8, -6.5, 6.2), (0.5, 0.5, 7.2), (2.6, 6.2, 6.0))
+            ((-1.6, -5.0, 4.6), (0.4, 0.4, 5.4), (2.2, 4.8, 4.4))
         ):
-            swing = 0.9 * sin(step * 0.9 + (row_idx + (0 if side > 0 else 1)) * 3.14159)
-            base_pt = to_screen(bx, side * 1.4)
+            swing = 0.7 * sin(step * 0.9 + (row_idx + (0 if side > 0 else 1)) * 3.14159)
+            base_pt = to_screen(bx, side * 1.1)
             knee_pt = to_screen((bx + tx) * 0.5 + swing * 0.4, side * (ty * 0.65))
             foot_pt = to_screen(tx + swing, side * ty)
-            draw.line([base_pt, knee_pt, foot_pt], fill="#1c1008", width=max(1, round(1.4 * scale)))
+            draw.line([base_pt, knee_pt, foot_pt], fill="#1c1008", width=1)
 
     # 2 antennae extending from head
     for side in (-1.0, 1.0):
-        h_base = to_screen(5.8, side * 1.2)
-        a_mid = to_screen(8.4, side * 2.8)
-        a_tip = to_screen(10.6, side * 4.6)
-        draw.line([h_base, a_mid, a_tip], fill="#2b1709", width=max(1, round(1.2 * scale)))
+        h_base = to_screen(4.5, side * 1.0)
+        a_mid = to_screen(6.6, side * 2.1)
+        a_tip = to_screen(8.2, side * 3.4)
+        draw.line([h_base, a_mid, a_tip], fill="#2b1709", width=1)
 
     # Abdomen (gaster), thorax, and head segments with subtle light halo for contrast
     for lx, r, fill_col in (
-        (-5.2, 3.6, "#1f130c"),
-        (0.0, 2.4, "#2e190d"),
-        (4.4, 2.7, "#3d2010"),
+        (-4.1, 2.7, "#1f130c"),
+        (0.0, 1.8, "#2e190d"),
+        (3.5, 2.0, "#3d2010"),
     ):
         sx, sy = to_screen(lx, 0.0)
-        rr = r * scale
+        rr = max(0.8, r * scale)
         draw.ellipse(
-            (sx - rr - 0.7, sy - rr - 0.7, sx + rr + 0.7, sy + rr + 0.7),
+            (sx - rr - 0.5, sy - rr - 0.5, sx + rr + 0.5, sy + rr + 0.5),
             fill="#f8fafc",
         )
     for lx, r, fill_col in (
-        (-5.2, 3.6, "#1f130c"),
-        (0.0, 2.4, "#2e190d"),
-        (4.4, 2.7, "#3d2010"),
+        (-4.1, 2.7, "#1f130c"),
+        (0.0, 1.8, "#2e190d"),
+        (3.5, 2.0, "#3d2010"),
     ):
         sx, sy = to_screen(lx, 0.0)
-        rr = r * scale
+        rr = max(0.8, r * scale)
         draw.ellipse((sx - rr, sy - rr, sx + rr, sy + rr), fill=fill_col)
 
 
@@ -397,7 +404,14 @@ def render_replay_composites(
             csx, csy = world_point(trail[coarse_switch_idx])
             _draw_diamond(draw, csx, csy, 6, fill="#0284c7")
         if overview_frames is None:
-            _draw_ant(draw, px, py, float(pose.get("yaw", 0.0)), scale=1.35, step=index)
+            _draw_ant(
+                draw,
+                px,
+                py,
+                float(pose.get("yaw", 0.0)),
+                scale=_ant_scale(config.arena_size, 520.0),
+                step=index,
+            )
         if ideal:
             draw.text(
                 (hx + 13, hy + 4),
@@ -742,7 +756,14 @@ def write_strategy_comparison(
                 cpx, cpy = pt(recs[c_idx]["true_pose"])
                 _draw_diamond(draw, cpx, cpy, 4, fill="#0284c7")
             ax, ay = pt(pose)
-            _draw_ant(draw, ax, ay, float(pose.get("yaw", 0.0)), scale=0.95, step=step_idx)
+            _draw_ant(
+                draw,
+                ax,
+                ay,
+                float(pose.get("yaw", 0.0)),
+                scale=_ant_scale(config.arena_size, 250.0),
+                step=step_idx,
+            )
 
             # Current panorama strip (280x44)
             pano = Image.fromarray(ep_frames[step_idx]).resize((280, 44), Image.Resampling.NEAREST)
@@ -923,20 +944,27 @@ def write_minimal_grid(
                 draw.line([pt(otrail[s - 1]), pt(otrail[s])], fill="#f59e0b", width=2)
             for s in range(1, step_idx + 1):
                 c = PHASE_COLORS.get(recs[s]["phase"], "#2563eb")
-                draw.line([pt(recs[s - 1]["true_pose"]), pt(recs[s]["true_pose"])], fill=c, width=3)
+                draw.line([pt(recs[s - 1]["true_pose"]), pt(recs[s]["true_pose"])], fill=c, width=2)
 
             hx, hy = pt(home)
-            draw.ellipse((hx - 7, hy - 7, hx + 7, hy + 7), outline="#10b981", width=2)
+            draw.ellipse((hx - 5, hy - 5, hx + 5, hy + 5), outline="#10b981", width=2)
             h_idx = handoff_indices[name]
             if h_idx is not None and step_idx >= h_idx:
                 hpx, hpy = pt(recs[h_idx]["true_pose"])
-                _draw_diamond(draw, hpx, hpy, 5, fill="#e11d48")
+                _draw_diamond(draw, hpx, hpy, 4, fill="#e11d48")
             c_idx = coarse_indices[name]
             if c_idx is not None and step_idx >= c_idx:
                 cpx, cpy = pt(recs[c_idx]["true_pose"])
-                _draw_diamond(draw, cpx, cpy, 4, fill="#0284c7")
+                _draw_diamond(draw, cpx, cpy, 3, fill="#0284c7")
             ax, ay = pt(pose)
-            _draw_ant(draw, ax, ay, float(pose.get("yaw", 0.0)), scale=1.15, step=step_idx)
+            _draw_ant(
+                draw,
+                ax,
+                ay,
+                float(pose.get("yaw", 0.0)),
+                scale=_ant_scale(cfg.arena_size, float(tile_size)),
+                step=step_idx,
+            )
 
             # Tiny top-left label pill & top-right distance pill
             err = hypot(pose["x"] - home["x"], pose["y"] - home["y"])
