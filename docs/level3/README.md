@@ -139,6 +139,21 @@ Combining **Method 6** (fast beeline Compass-PI shortcut + 1-shot `vector` homin
 
 [Interactive 4-Terrain Minimal Grid (HTML)](terrains_showcase/comparison.html)
 
+## Scaling to the Breaking Point: `12 m → 36 m` Arenas & `7 m → 28 m` Routes
+
+To find the exact physical and representational limits of `odom_lazy_hybrid`, we scaled the cluttered arena up to **`36 m × 36 m` (`108` pillars)** and the meandering outbound foraging path up to **`28.0 m` (`140` steps, `~11.5 m` Euclidean displacement from home)** across 48 held-out episodes per tier (`scenes 600..611`, `moderate` + `heavy` noise, `clean` + `combined`, `3°` compass jitter):
+
+![Scaling limits showcase (12m to 36m arenas, 7m to 28m routes)](scaling_limits_showcase/comparison.gif)
+
+| Scale Tier | Arena & Pillars | Outbound Route | Mean Euclidean Disp. | Mean Compass-PI Drift at Turnaround | Success Rate (`48` eps) | Median Error | 90th-Percentile (`P90`) Error | Mean Homing Steps | Minimal Replay |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **Tier 1: `12m \| 7m Route`** | `12 m × 12 m`, `36` pillars | `7.0 m` (`35` steps) | `3.58 m` | `0.55 m` | **91.7%** (`44/48`) | **0.060 m** | **0.145 m** | `63.0` | [GIF](scaling_limits_showcase/12m/comparison.gif) · [HTML](scaling_limits_showcase/12m/comparison.html) |
+| **Tier 2: `18m \| 12m Route`** | `18 m × 18 m`, `54` pillars | `12.0 m` (`60` steps) | `5.63 m` | `1.17 m` | **58.3%** (`28/48`) | **0.122 m** | `1.868 m` | `152.7` | [GIF](scaling_limits_showcase/18m/comparison.gif) · [HTML](scaling_limits_showcase/18m/comparison.html) |
+| **Tier 3: `24m \| 18m Route`** | `24 m × 24 m`, `72` pillars | `18.0 m` (`90` steps) | `7.87 m` | `1.28 m` | **66.7%** (`32/48`) | **0.100 m** | `2.487 m` | `163.9` | [GIF](scaling_limits_showcase/24m/comparison.gif) · [HTML](scaling_limits_showcase/24m/comparison.html) |
+| **Tier 4: `36m \| 28m Route`** | `36 m × 36 m`, `108` pillars | `28.0 m` (`140` steps) | `11.49 m` | `2.19 m` | **39.6%** (`19/48`) | `1.175 m` | `2.582 m` | `215.8` | [GIF](scaling_limits_showcase/36m/comparison.gif) · [HTML](scaling_limits_showcase/36m/comparison.html) |
+
+[Interactive Scaling-Limits Minimal Grid (HTML)](scaling_limits_showcase/comparison.html)
+
 ## Reproducing
 
 ```bash
@@ -155,4 +170,5 @@ OMP_NUM_THREADS=1 .venv/bin/python -m ant_homing.level3.experiment \
   --noise-presets moderate,heavy --conditions clean,combined --compass-stds-deg 0,3 \
   --output artifacts/level3/benchmark
 ```
+
 
