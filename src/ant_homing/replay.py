@@ -168,6 +168,65 @@ def _draw_diamond(
     draw.polygon(pts, fill=fill, outline=outline)
 
 
+def _draw_ant(
+    draw: ImageDraw.ImageDraw,
+    x: float,
+    y: float,
+    yaw: float,
+    *,
+    scale: float = 1.0,
+    step: int = 0,
+) -> None:
+    """Draw a top-down articulated ant sprite (abdomen, thorax, head, 6 legs, 2 antennae)."""
+    c = cos(yaw)
+    s = sin(yaw)
+
+    def to_screen(lx: float, ly: float) -> tuple[float, float]:
+        return (
+            x + (lx * c - ly * s) * scale,
+            y - (lx * s + ly * c) * scale,
+        )
+
+    # 6 articulated legs with alternating gait swing
+    for side in (-1.0, 1.0):
+        for row_idx, (bx, tx, ty) in enumerate(
+            ((-1.8, -6.5, 6.2), (0.5, 0.5, 7.2), (2.6, 6.2, 6.0))
+        ):
+            swing = 0.9 * sin(step * 0.9 + (row_idx + (0 if side > 0 else 1)) * 3.14159)
+            base_pt = to_screen(bx, side * 1.4)
+            knee_pt = to_screen((bx + tx) * 0.5 + swing * 0.4, side * (ty * 0.65))
+            foot_pt = to_screen(tx + swing, side * ty)
+            draw.line([base_pt, knee_pt, foot_pt], fill="#1c1008", width=max(1, round(1.4 * scale)))
+
+    # 2 antennae extending from head
+    for side in (-1.0, 1.0):
+        h_base = to_screen(5.8, side * 1.2)
+        a_mid = to_screen(8.4, side * 2.8)
+        a_tip = to_screen(10.6, side * 4.6)
+        draw.line([h_base, a_mid, a_tip], fill="#2b1709", width=max(1, round(1.2 * scale)))
+
+    # Abdomen (gaster), thorax, and head segments with subtle light halo for contrast
+    for lx, r, fill_col in (
+        (-5.2, 3.6, "#1f130c"),
+        (0.0, 2.4, "#2e190d"),
+        (4.4, 2.7, "#3d2010"),
+    ):
+        sx, sy = to_screen(lx, 0.0)
+        rr = r * scale
+        draw.ellipse(
+            (sx - rr - 0.7, sy - rr - 0.7, sx + rr + 0.7, sy + rr + 0.7),
+            fill="#f8fafc",
+        )
+    for lx, r, fill_col in (
+        (-5.2, 3.6, "#1f130c"),
+        (0.0, 2.4, "#2e190d"),
+        (4.4, 2.7, "#3d2010"),
+    ):
+        sx, sy = to_screen(lx, 0.0)
+        rr = r * scale
+        draw.ellipse((sx - rr, sy - rr, sx + rr, sy + rr), fill=fill_col)
+
+
 def _clean_showcase_frame(
     annotated: Image.Image, records: list[dict], index: int, span: float, cx: float, cy: float
 ) -> Image.Image:
@@ -338,12 +397,7 @@ def render_replay_composites(
             csx, csy = world_point(trail[coarse_switch_idx])
             _draw_diamond(draw, csx, csy, 6, fill="#0284c7")
         if overview_frames is None:
-            draw.ellipse((px - 7, py - 7, px + 7, py + 7), fill="#ffad32", outline="white", width=2)
-            draw.line(
-                (px, py, px + 20 * cos(pose["yaw"]), py - 20 * sin(pose["yaw"])),
-                fill="#ffad32",
-                width=3,
-            )
+            _draw_ant(draw, px, py, float(pose.get("yaw", 0.0)), scale=1.35, step=index)
         if ideal:
             draw.text(
                 (hx + 13, hy + 4),
@@ -370,7 +424,7 @@ def render_replay_composites(
             (24, 692),
             "Dark ant: agent   Gold: food   Green ring: nest"
             if ideal
-            else "Orange: true agent   Amber: dead-reckoned est.   Green ring: home",
+            else "Ant: true agent   Amber: dead-reckoned est.   Green ring: home",
             font=font,
             fill="#34475e",
         )
@@ -451,9 +505,10 @@ def render_replay_composites(
         if not ideal and coarse_switch_idx is not None and index >= coarse_switch_idx:
             zcsx, zcsy = zoom(trail[coarse_switch_idx])
             _draw_diamond(draw, zcsx, zcsy, 5, fill="#0284c7")
-        for p, color in ((home, "#15916c"), (pose, "#e58b05")):
-            x, y = zoom(p)
-            draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=color)
+        hx_z, hy_z = zoom(home)
+        draw.ellipse((hx_z - 5, hy_z - 5, hx_z + 5, hy_z + 5), fill="#15916c")
+        px_z, py_z = zoom(pose)
+        _draw_ant(draw, px_z, py_z, float(pose.get("yaw", 0.0)), scale=1.0, step=index)
         error = hypot(pose["x"] - home["x"], pose["y"] - home["y"])
         odom_r = hypot(record["odometry"]["x"], record["odometry"]["y"])
         readout = (
@@ -687,7 +742,7 @@ def write_strategy_comparison(
                 cpx, cpy = pt(recs[c_idx]["true_pose"])
                 _draw_diamond(draw, cpx, cpy, 4, fill="#0284c7")
             ax, ay = pt(pose)
-            draw.ellipse((ax - 4, ay - 4, ax + 4, ay + 4), fill="#f97316", outline="white")
+            _draw_ant(draw, ax, ay, float(pose.get("yaw", 0.0)), scale=0.95, step=step_idx)
 
             # Current panorama strip (280x44)
             pano = Image.fromarray(ep_frames[step_idx]).resize((280, 44), Image.Resampling.NEAREST)
@@ -881,7 +936,7 @@ def write_minimal_grid(
                 cpx, cpy = pt(recs[c_idx]["true_pose"])
                 _draw_diamond(draw, cpx, cpy, 4, fill="#0284c7")
             ax, ay = pt(pose)
-            draw.ellipse((ax - 5, ay - 5, ax + 5, ay + 5), fill="#f97316", outline="white")
+            _draw_ant(draw, ax, ay, float(pose.get("yaw", 0.0)), scale=1.15, step=step_idx)
 
             # Tiny top-left label pill & top-right distance pill
             err = hypot(pose["x"] - home["x"], pose["y"] - home["y"])
