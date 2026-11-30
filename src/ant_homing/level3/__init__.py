@@ -16,6 +16,7 @@ from .controllers import (
     breadcrumb_return,
     coarse_to_fine_return,
     hybrid_handoff_return,
+    lazy_hybrid_return,
     odometry_return,
     visual_only_return,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "experiment",
     "generate_foraging_route",
     "hybrid_handoff_return",
+    "lazy_hybrid_return",
     "odometry_return",
     "resolve_noise",
     "run_level3_episode",

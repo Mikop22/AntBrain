@@ -124,6 +124,21 @@ When the arena is scaled to `12.0 m × 12.0 m` (`32` pillars, `cluttered_interio
 
 [Interactive 12 m Arena / 6.0 m Route Comparison (HTML)](long_range_showcase/comparison.html)
 
+## Lazy Hybrid Model (`odom_lazy_hybrid`) Across 4 Terrains
+
+Combining **Method 6** (fast beeline Compass-PI shortcut + 1-shot `vector` homing) and **Method 7** (route breadcrumbs + obstacle corridor recovery), `lazy_hybrid_return` (`odom_lazy_hybrid`) walks the direct Compass-PI chord toward `(0, 0)` without detouring through intermediate waypoints when the path is clear, and activates the stored breadcrumb corridor only when an interior pillar blocks the direct chord:
+
+![Lazy Hybrid model across 4 terrains (minimal UI)](terrains_showcase/comparison.gif)
+
+| Terrain | Arena & Landmarks | Outbound Route | Overall Success (`48` eps) | Median Error | Mean Homing Steps | Scene 604 (`heavy` + `combined`) | Minimal Replay |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| **Salt Pan (6m)** | `6 m × 6 m`, `7` sparse pillars, open interior | `2.8 m` (`14` steps) | **95.8%** (`46/48`) | **0.065 m** | **21.5** | **0.210 m** | [GIF](terrains_showcase/salt_pan/comparison.gif) · [HTML](terrains_showcase/salt_pan/comparison.html) |
+| **Scrubland (6m)** | `6 m × 6 m`, `16` pillars, open interior | `3.2 m` (`16` steps) | **97.9%** (`47/48`) | **0.074 m** | **21.1** | **0.118 m** | [GIF](terrains_showcase/scrubland/comparison.gif) · [HTML](terrains_showcase/scrubland/comparison.html) |
+| **Dense Clutter (8m)** | `8 m × 8 m`, `28` pillars, cluttered interior | `4.0 m` (`20` steps) | **93.8%** (`45/48`) | **0.061 m** | **36.6** | **0.143 m** | [GIF](terrains_showcase/dense_clutter/comparison.gif) · [HTML](terrains_showcase/dense_clutter/comparison.html) |
+| **Labyrinth (12m)** | `12 m × 12 m`, `36` pillars, cluttered interior | `7.0 m` (`35` steps) | **91.7%** (`44/48`) | **0.060 m** | **61.4** | **0.052 m** | [GIF](terrains_showcase/labyrinth/comparison.gif) · [HTML](terrains_showcase/labyrinth/comparison.html) |
+
+[Interactive 4-Terrain Minimal Grid (HTML)](terrains_showcase/comparison.html)
+
 ## Reproducing
 
 ```bash
@@ -132,11 +147,12 @@ When the arena is scaled to `12.0 m × 12.0 m` (`32` pillars, `cluttered_interio
   --condition combined --compass-std-deg 3.0 --max-frames 64 --output artifacts/level3/showcase
 
 # Single-strategy replay (supports --controller {probe4,klinotaxis,tropotaxis,simplex,vector})
-.venv/bin/python -m ant_homing demo --method odom_graded_infonce --controller vector --seed 604 \
-  --noise-preset moderate --condition combined --compass-std-deg 3.0 --output artifacts/level3/demo
+.venv/bin/python -m ant_homing demo --method odom_lazy_hybrid --controller vector --seed 604 \
+  --noise-preset heavy --condition combined --compass-std-deg 3.0 --output artifacts/level3/demo
 
 # Held-out benchmark (about 10 minutes on 2 CPUs)
 OMP_NUM_THREADS=1 .venv/bin/python -m ant_homing.level3.experiment \
   --noise-presets moderate,heavy --conditions clean,combined --compass-stds-deg 0,3 \
   --output artifacts/level3/benchmark
 ```
+

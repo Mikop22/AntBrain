@@ -131,7 +131,12 @@ def _ensure_graded_checkpoint(tmp_path: Path) -> Path | None:
 def test_valid_controllers_and_all_strategies_constants():
     assert VALID_CONTROLLERS == ("probe4", "klinotaxis", "tropotaxis", "simplex", "vector")
     assert len(STRATEGIES) == 7
-    assert ALL_STRATEGIES == (*STRATEGIES, "odom_breadcrumbs_graded", "odom_learning_walk")
+    assert ALL_STRATEGIES == (
+        *STRATEGIES,
+        "odom_breadcrumbs_graded",
+        "odom_learning_walk",
+        "odom_lazy_hybrid",
+    )
 
 
 @pytest.mark.parametrize("controller", VALID_CONTROLLERS)
@@ -283,3 +288,48 @@ def test_execute_learning_walk_and_odom_learning_walk_episode(tmp_path: Path):
     assert ep["summary"]["strategy"] == "odom_learning_walk"
     assert ep["summary"]["success"] is True
     assert any(rec["phase"] == "learning_walk" for rec in ep["trajectory"])
+
+
+def test_lazy_hybrid_return_and_minimal_grid(tmp_path: Path):
+    from ant_homing.level3.controllers import lazy_hybrid_return
+    from ant_homing.replay import write_minimal_grid
+
+    breadcrumbs = [
+        ((0.0, 0.0), _synthetic_rgb(0.0, 0.0)),
+        ((0.45, 0.0), _synthetic_rgb(0.45, 0.0)),
+        ((0.90, 0.0), _synthetic_rgb(0.90, 0.0)),
+    ]
+    agent = StrictBreadcrumbAgent(0.90, 0.15)
+    res = lazy_hybrid_return(
+        agent,
+        breadcrumbs,
+        scorer=_true_distance_sq_scorer,
+        familiar_threshold=0.08,
+        handoff_radius=0.25,
+        controller="vector",
+        step_distance=0.15,
+        match_threshold=0.005,
+    )
+    assert res["stop_reason"] in {"visual_match", "no_visual_improvement"}
+    assert res["odom_steps"] > 0
+    assert agent.true_radius() < 0.10
+
+    graded_ckpt = _ensure_graded_checkpoint(tmp_path)
+    ep = run_level3_episode(
+        SimConfig(seed=604),
+        "odom_lazy_hybrid",
+        noise="heavy",
+        condition="combined",
+        compass_std_deg=3.0,
+        controller="vector",
+        max_steps=110,
+        graded_checkpoint=graded_ckpt,
+        capture_frames=True,
+    )
+    assert ep["summary"]["strategy"] == "odom_lazy_hybrid"
+    assert ep["summary"]["success"] is True
+
+    grid_out = write_minimal_grid({"Scrubland (6m)": ep}, tmp_path / "min_grid", cols=1)
+    assert Path(grid_out["gif"]).is_file()
+    assert Path(grid_out["png"]).is_file()
+    assert Path(grid_out["html"]).is_file()

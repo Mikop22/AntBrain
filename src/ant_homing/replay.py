@@ -789,3 +789,159 @@ show(frames.length-1);</script></html>"""
         "png": str(png_path),
         "html": str(html_path),
     }
+
+
+def write_minimal_grid(
+    episodes: Mapping[str, dict],
+    output: Path,
+    *,
+    cols: int = 2,
+    tile_size: int = 340,
+    max_frames: int = 68,
+) -> dict[str, str]:
+    """Render an ultra-minimal, low-text multi-terrain or multi-strategy GIF, PNG, and HTML."""
+    if not episodes:
+        raise ValueError("Require at least one episode")
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    names = list(episodes.keys())
+
+    configs: dict[str, SimConfig] = {}
+    backgrounds: dict[str, Image.Image] = {}
+    odom_trails: dict[str, list[dict[str, float]]] = {}
+    handoff_indices: dict[str, int | None] = {}
+    coarse_indices: dict[str, int | None] = {}
+
+    for name, ep in episodes.items():
+        cfg = SimConfig(**ep["summary"]["config"])
+        configs[name] = cfg
+        with Arena(cfg) as arena:
+            backgrounds[name] = Image.fromarray(arena.render_overhead(size=tile_size))
+        odom_trails[name] = _world_odometry_trail(ep["trajectory"])
+        handoff_indices[name] = _handoff_index(ep["trajectory"], ep["summary"])
+        coarse_indices[name] = _coarse_switch_index(ep["trajectory"], ep["summary"])
+
+    max_len = max(len(ep["trajectory"]) for ep in episodes.values())
+    num_frames = min(max_len, max(2, max_frames))
+    progress_grid = np.linspace(0.0, 1.0, num_frames)
+
+    cols = max(1, min(cols, len(names)))
+    rows_grid = int(np.ceil(len(names) / cols))
+    pano_h = 42
+    gap = 10
+    pad = 10
+    tile_w = tile_size
+    tile_h = tile_size + 4 + pano_h
+    canvas_w = pad * 2 + cols * tile_w + (cols - 1) * gap
+    canvas_h = pad * 2 + rows_grid * tile_h + (rows_grid - 1) * gap
+
+    pill_font = ImageFont.load_default(size=13)
+    gif_frames: list[Image.Image] = []
+
+    for frac in progress_grid:
+        canvas = Image.new("RGB", (canvas_w, canvas_h), "#0f172a")
+        draw = ImageDraw.Draw(canvas)
+
+        for idx_name, name in enumerate(names):
+            ep = episodes[name]
+            cfg = configs[name]
+            recs = ep["trajectory"]
+            ep_frames = ep["frames"]
+            step_idx = min(len(recs) - 1, round(float(frac) * (len(recs) - 1)))
+            rec = recs[step_idx]
+            pose = rec["true_pose"]
+            home = recs[0]["true_pose"]
+
+            r_col = idx_name % cols
+            r_row = idx_name // cols
+            tx = pad + r_col * (tile_w + gap)
+            ty = pad + r_row * (tile_h + gap)
+
+            canvas.paste(backgrounds[name], (tx, ty))
+
+            def pt(p, _tx=tx, _ty=ty, _asize=cfg.arena_size):
+                px, py = project_overhead(p["x"], p["y"], _asize, tile_size)
+                return _tx + px, _ty + py
+
+            otrail = odom_trails[name]
+            for s in range(1, step_idx + 1):
+                draw.line([pt(otrail[s - 1]), pt(otrail[s])], fill="#f59e0b", width=2)
+            for s in range(1, step_idx + 1):
+                c = PHASE_COLORS.get(recs[s]["phase"], "#2563eb")
+                draw.line([pt(recs[s - 1]["true_pose"]), pt(recs[s]["true_pose"])], fill=c, width=3)
+
+            hx, hy = pt(home)
+            draw.ellipse((hx - 7, hy - 7, hx + 7, hy + 7), outline="#10b981", width=2)
+            h_idx = handoff_indices[name]
+            if h_idx is not None and step_idx >= h_idx:
+                hpx, hpy = pt(recs[h_idx]["true_pose"])
+                _draw_diamond(draw, hpx, hpy, 5, fill="#e11d48")
+            c_idx = coarse_indices[name]
+            if c_idx is not None and step_idx >= c_idx:
+                cpx, cpy = pt(recs[c_idx]["true_pose"])
+                _draw_diamond(draw, cpx, cpy, 4, fill="#0284c7")
+            ax, ay = pt(pose)
+            draw.ellipse((ax - 5, ay - 5, ax + 5, ay + 5), fill="#f97316", outline="white")
+
+            # Tiny top-left label pill & top-right distance pill
+            err = hypot(pose["x"] - home["x"], pose["y"] - home["y"])
+            label_w = max(56, len(name) * 8 + 14)
+            draw.rounded_rectangle(
+                (tx + 8, ty + 8, tx + 8 + label_w, ty + 28),
+                radius=5,
+                fill="#0f172a",
+            )
+            draw.text((tx + 14, ty + 10), name, font=pill_font, fill="#f8fafc")
+
+            dist_txt = f"{err:.2f}m"
+            dist_col = "#34d399" if err <= 0.25 else "#f8fafc"
+            draw.rounded_rectangle(
+                (tx + tile_w - 64, ty + 8, tx + tile_w - 8, ty + 28),
+                radius=5,
+                fill="#0f172a",
+            )
+            draw.text((tx + tile_w - 58, ty + 10), dist_txt, font=pill_font, fill=dist_col)
+
+            pano = Image.fromarray(ep_frames[step_idx]).resize(
+                (tile_w, pano_h), Image.Resampling.NEAREST
+            )
+            canvas.paste(pano, (tx, ty + tile_size + 4))
+
+        gif_frames.append(canvas)
+
+    durations = [140] * len(gif_frames)
+    durations[-1] = 1800
+    gif_path = output / "comparison.gif"
+    png_path = output / "comparison.png"
+    html_path = output / "comparison.html"
+    gif_frames[-1].save(png_path)
+    gif_frames[0].save(
+        gif_path,
+        save_all=True,
+        append_images=gif_frames[1:],
+        duration=durations,
+        loop=0,
+    )
+
+    encoded_frames = json.dumps([_encode(f) for f in gif_frames])
+    min_html = f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><title>AntBrain</title>
+<style>body{{font:14px system-ui;background:#0f172a;color:#e2e8f0;max-width:960px;margin:16px auto;padding:0 10px}}
+nav{{display:flex;gap:8px;align-items:center;margin-bottom:8px}}
+input{{flex:1}}button{{font:inherit;padding:4px 12px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:#f8fafc;cursor:pointer}}
+img{{width:100%;border-radius:8px;display:block}}</style>
+<nav><button id="play">Play</button><input id="seek" type="range" min="0" value="0"></nav>
+<img id="frame" alt="Replay">
+<script>const frames={encoded_frames};let i=0,timer=null;const img=document.getElementById('frame'),seek=document.getElementById('seek'),play=document.getElementById('play');seek.max=frames.length-1;
+function show(n){{i=Math.max(0,Math.min(frames.length-1,n));img.src='data:image/webp;base64,'+frames[i];seek.value=i}}
+function pause(){{clearTimeout(timer);timer=null;play.textContent='Play'}}
+function step(){{timer=setTimeout(()=>{{if(i===frames.length-1){{pause();return}}show(i+1);step()}},140)}}
+play.onclick=()=>{{if(timer){{pause();return}}if(i===frames.length-1)show(0);play.textContent='Pause';step()}};
+seek.oninput=()=>{{pause();show(Number(seek.value))}};
+show(frames.length-1);</script></html>"""
+    html_path.write_text(min_html, encoding="utf-8")
+    return {
+        "gif": str(gif_path),
+        "png": str(png_path),
+        "html": str(html_path),
+    }

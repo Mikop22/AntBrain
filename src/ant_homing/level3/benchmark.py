@@ -22,6 +22,7 @@ from .controllers import (
     breadcrumb_return,
     coarse_to_fine_return,
     hybrid_handoff_return,
+    lazy_hybrid_return,
     odometry_return,
     visual_only_return,
 )
@@ -69,6 +70,7 @@ ALL_STRATEGIES: tuple[str, ...] = (
     *STRATEGIES,
     "odom_breadcrumbs_graded",
     "odom_learning_walk",
+    "odom_lazy_hybrid",
 )
 
 NEURAL_STRATEGIES: frozenset[str] = frozenset(
@@ -79,6 +81,7 @@ NEURAL_STRATEGIES: frozenset[str] = frozenset(
         "odom_graded_infonce",
         "odom_breadcrumbs_graded",
         "odom_learning_walk",
+        "odom_lazy_hybrid",
     }
 )
 
@@ -305,11 +308,13 @@ class _Level3EpisodeRecorder:
         *,
         max_steps: int,
         capture_frames: bool,
+        compass_pi: bool = False,
     ) -> None:
         self._arena = arena
         self._sensor = sensor
         self.max_steps = max_steps
         self.capture_frames = capture_frames
+        self.compass_pi = compass_pi
         self.phase = "outbound"
         self.trajectory: list[dict] = []
         self.frames: list[np.ndarray] = []
@@ -320,9 +325,15 @@ class _Level3EpisodeRecorder:
         self._odom_zero_y = 0.0
         self._odom_zero_yaw = 0.0
         initial_obs = self._sensor.observe()
-        self.last_observation = initial_obs
+        self._cpi_x = 0.0
+        self._cpi_y = 0.0
+        self._cpi_scale_sum = 0.0
+        self._cpi_scale_count = 0
+        self._prev_raw_ox = float(initial_obs.odometry.x)
+        self._prev_raw_oy = float(initial_obs.odometry.y)
+        self.last_observation = self._shift_obs(initial_obs)
         self.last_rgb = initial_obs.rgb.copy()
-        self._record(initial_obs, None)
+        self._record(self.last_observation, None)
 
     @property
     def true_pose(self) -> Pose:
@@ -334,9 +345,20 @@ class _Level3EpisodeRecorder:
         self._odom_zero_x = float(cur.odometry.x)
         self._odom_zero_y = float(cur.odometry.y)
         self._odom_zero_yaw = float(_angle(cur.odometry.yaw - cur.compass_heading))
+        self._cpi_x = 0.0
+        self._cpi_y = 0.0
+        self._cpi_scale_sum = 0.0
+        self._cpi_scale_count = 0
         self.last_observation = self._shift_obs(cur)
 
     def _shift_obs(self, obs: Observation) -> Observation:
+        if self.compass_pi:
+            return Observation(
+                rgb=obs.rgb,
+                odometry=Pose(self._cpi_x, self._cpi_y, obs.compass_heading),
+                compass_heading=obs.compass_heading,
+                collision=obs.collision,
+            )
         if self._odom_zero_x == 0.0 and self._odom_zero_y == 0.0 and self._odom_zero_yaw == 0.0:
             return obs
         dx = obs.odometry.x - self._odom_zero_x
@@ -366,7 +388,15 @@ class _Level3EpisodeRecorder:
     def step(self, motion: Motion) -> Observation:
         if len(self.trajectory) - 1 >= self.max_steps:
             raise _BudgetExhausted
-        obs = self._shift_obs(self._sensor.step(motion))
+        raw = self._sensor.step(motion)
+        if self.compass_pi:
+            ds = hypot(raw.odometry.x - self._prev_raw_ox, raw.odometry.y - self._prev_raw_oy)
+            self._prev_raw_ox = float(raw.odometry.x)
+            self._prev_raw_oy = float(raw.odometry.y)
+            sign = -1.0 if motion.forward < 0.0 else 1.0
+            self._cpi_x += sign * ds * cos(raw.compass_heading)
+            self._cpi_y += sign * ds * sin(raw.compass_heading)
+        obs = self._shift_obs(raw)
         self.last_observation = obs
         self.last_rgb = obs.rgb.copy()
         self._record(obs, motion)
@@ -489,7 +519,12 @@ def run_level3_episode(
             descriptor_bytes = 256 + 49152
             early_threshold = float(early_infonce_scale * tau)
             coarse_switch_threshold = float(coarse_switch_scale * tau)
-    elif strategy in {"odom_graded_infonce", "odom_breadcrumbs_graded", "odom_learning_walk"}:
+    elif strategy in {
+        "odom_graded_infonce",
+        "odom_breadcrumbs_graded",
+        "odom_learning_walk",
+        "odom_lazy_hybrid",
+    }:
         chosen_ckpt = graded_checkpoint if graded_checkpoint is not None else checkpoint
         scorer, tau, checkpoint_path, checkpoint_sha256, checkpoint_file_bytes = (
             _load_neural_scorer("graded_infonce", chosen_ckpt, model_seed)
@@ -522,6 +557,7 @@ def run_level3_episode(
             sensor,
             max_steps=max_steps,
             capture_frames=capture_frames,
+            compass_pi=(strategy == "odom_lazy_hybrid"),
         )
 
         stop_reason = "not_started"
@@ -568,7 +604,10 @@ def run_level3_episode(
                 if obs.collision:
                     stop_reason = "outbound_blocked"
                     break
-                if strategy == "odom_breadcrumbs_graded" and len(breadcrumbs) < max_crumbs:
+                if (
+                    strategy in {"odom_breadcrumbs_graded", "odom_lazy_hybrid"}
+                    and len(breadcrumbs) < max_crumbs
+                ):
                     odom_xy = (float(obs.odometry.x), float(obs.odometry.y))
                     if (
                         hypot(odom_xy[0] - last_crumb_odom[0], odom_xy[1] - last_crumb_odom[1])
@@ -659,6 +698,19 @@ def run_level3_episode(
                         step_distance=step_distance,
                         match_threshold=match_threshold,
                     )
+                elif strategy == "odom_lazy_hybrid":
+                    descriptor_bytes = 256 * len(breadcrumbs)
+                    eff_ctrl = "vector" if controller == "probe4" else controller
+                    controller_info = lazy_hybrid_return(
+                        recorder,
+                        breadcrumbs,
+                        scorer=scorer,
+                        familiar_threshold=early_threshold,
+                        handoff_radius=handoff_radius,
+                        controller=eff_ctrl,
+                        step_distance=step_distance,
+                        match_threshold=match_threshold,
+                    )
                 if controller_info is not None:
                     stop_reason = str(controller_info["stop_reason"])
         except _BudgetExhausted:
@@ -679,7 +731,7 @@ def run_level3_episode(
                 turnaround_pose.y - home.y,
             )
 
-        if strategy == "odom_breadcrumbs_graded":
+        if strategy in {"odom_breadcrumbs_graded", "odom_lazy_hybrid"}:
             descriptor_bytes = 256 * len(breadcrumbs)
 
         final_pose = arena.true_pose
@@ -754,7 +806,11 @@ def run_level3_episode(
         num_snapshots = (
             0
             if strategy == "odometry_only"
-            else (len(breadcrumbs) if strategy == "odom_breadcrumbs_graded" else 1)
+            else (
+                len(breadcrumbs)
+                if strategy in {"odom_breadcrumbs_graded", "odom_lazy_hybrid"}
+                else 1
+            )
         )
         summary = {
             "schema_version": 1,

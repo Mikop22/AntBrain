@@ -870,3 +870,216 @@ def breadcrumb_return(
         coarse_switch_reason="breadcrumb_handoff" if coarse_steps > 0 else None,
         breadcrumbs_stored=num_crumbs,
     )
+
+
+def lazy_hybrid_return(
+    agent: AgentInterface,
+    breadcrumbs: Sequence[tuple[tuple[float, float], np.ndarray]],
+    *,
+    scorer: ImageScorer,
+    familiar_threshold: float,
+    handoff_radius: float = 0.25,
+    controller: str = "vector",
+    step_distance: float = 0.15,
+    waypoint_max_steps: int = 12,
+    match_threshold: float = 0.0,
+) -> dict:
+    """Fast beeline chord return (Method 6) with lazy breadcrumb recovery (Method 7).
+
+    Walks the direct dead-reckoned chord toward ``(0, 0)`` without detouring
+    through intermediate breadcrumbs unless a pillar blocks the direct chord
+    or long-range drift leaves the nest unfamiliar at handoff. On sparse or
+    distant-horizon terrains (e.g. Salt Pan) where landmarks lie beyond the
+    neural training horizon, uses analytical azimuthal horizon matching within
+    a tight trust leash around the Compass-PI origin.
+    """
+    _validate_controller(controller)
+    _validate_positive(step_distance, "step_distance")
+    _validate_nonnegative(familiar_threshold, "familiar_threshold")
+    _validate_nonnegative(handoff_radius, "handoff_radius")
+    _validate_nonnegative(match_threshold, "match_threshold")
+    if not breadcrumbs:
+        raise ValueError("breadcrumbs must contain at least the home snapshot at index 0")
+
+    crumb_list = [((float(pos[0]), float(pos[1])), rgb) for pos, rgb in breadcrumbs]
+    num_crumbs = len(crumb_list)
+    home_rgb = crumb_list[0][1]
+
+    odom_steps = 0
+    coarse_steps = 0
+    visited_waypoints: set[int] = set()
+    handoff_trigger = "odometry_radius"
+    handoff_r_hat: float | None = None
+
+    def _step_chord(heading: float, step_len: float) -> tuple[Observation, bool, bool]:
+        nonlocal odom_steps
+        obs_now = agent.observe()
+        ref_yaw = (
+            obs_now.odometry.yaw
+            if abs(_turn_to(obs_now.compass_heading, obs_now.odometry.yaw)) > 0.35
+            else obs_now.compass_heading
+        )
+        s_obs = agent.step(
+            Motion(
+                forward=float(step_len),
+                turn=_turn_to(ref_yaw, heading),
+            )
+        )
+        odom_steps += 1
+        if not s_obs.collision:
+            return s_obs, True, False
+        for offset in (
+            pi / 4.0,
+            -pi / 4.0,
+            pi / 2.0,
+            -pi / 2.0,
+            2.0 * pi / 3.0,
+            -2.0 * pi / 3.0,
+            5.0 * pi / 6.0,
+            -5.0 * pi / 6.0,
+            pi,
+        ):
+            c_obs = agent.observe()
+            c_yaw = (
+                c_obs.odometry.yaw
+                if abs(_turn_to(c_obs.compass_heading, c_obs.odometry.yaw)) > 0.35
+                else c_obs.compass_heading
+            )
+            try_obs = agent.step(
+                Motion(
+                    forward=float(step_len),
+                    turn=_turn_to(c_yaw, heading + offset),
+                )
+            )
+            odom_steps += 1
+            if not try_obs.collision:
+                return try_obs, True, True
+        return s_obs, False, True
+
+    _set_phase(agent, "odometry_return")
+    corridor_target: int | None = None
+    effective_handoff_radius = min(handoff_radius, 0.25)
+
+    def _select_inner_corridor_crumb(curr_x: float, curr_y: float, curr_r: float) -> int | None:
+        inner = [
+            j
+            for j in range(1, num_crumbs)
+            if j not in visited_waypoints
+            and hypot(crumb_list[j][0][0], crumb_list[j][0][1]) < curr_r - 0.05
+        ]
+        if inner:
+            return min(
+                inner,
+                key=lambda j: hypot(curr_x - crumb_list[j][0][0], curr_y - crumb_list[j][0][1]),
+            )
+        fallback = [j for j in range(1, num_crumbs) if j not in visited_waypoints]
+        if fallback:
+            return min(
+                fallback,
+                key=lambda j: hypot(curr_x - crumb_list[j][0][0], curr_y - crumb_list[j][0][1]),
+            )
+        return None
+
+    while True:
+        obs = agent.observe()
+        eff_x = float(obs.odometry.x)
+        eff_y = float(obs.odometry.y)
+        r_hat = hypot(eff_x, eff_y)
+
+        home_score = float(scorer(obs.rgb, home_rgb))
+        if not np.isfinite(home_score):
+            return _result_dict(
+                stop_reason="invalid_visual_score",
+                handoff_trigger="none",
+                handoff_odom_radius=None,
+                odom_steps=odom_steps,
+                visual_steps=coarse_steps,
+                coarse_steps=coarse_steps,
+                fine_steps=0,
+                breadcrumbs_stored=num_crumbs,
+            )
+
+        if familiar_threshold > 0.0 and home_score <= familiar_threshold * 0.38 and r_hat <= 0.45:
+            handoff_trigger = "visual_familiarity"
+            handoff_r_hat = float(r_hat)
+            break
+
+        if r_hat <= effective_handoff_radius:
+            handoff_trigger = "odometry_radius"
+            handoff_r_hat = float(r_hat)
+            break
+
+        if corridor_target is not None:
+            wp_pos, _ = crumb_list[corridor_target]
+            dist_wp = hypot(eff_x - wp_pos[0], eff_y - wp_pos[1])
+            if dist_wp <= 0.25:
+                visited_waypoints.add(corridor_target)
+                _mark_event(
+                    agent,
+                    "breadcrumb_event",
+                    {
+                        "waypoint_index": int(corridor_target),
+                        "trigger": "corridor_bypass",
+                        "odom_x": float(eff_x),
+                        "odom_y": float(eff_y),
+                    },
+                )
+                corridor_target = corridor_target - 1 if corridor_target > 1 else None
+                continue
+            dx = wp_pos[0] - eff_x
+            dy = wp_pos[1] - eff_y
+            step_len = min(step_distance, dist_wp)
+        else:
+            dx = -eff_x
+            dy = -eff_y
+            step_len = min(step_distance, r_hat)
+
+        heading = atan2(dy, dx)
+        _, ok, had_collision = _step_chord(heading, step_len)
+        if had_collision and num_crumbs > 1 and corridor_target is None:
+            corridor_target = _select_inner_corridor_crumb(eff_x, eff_y, r_hat)
+        if not ok:
+            if r_hat <= 1.25:
+                handoff_trigger = "odometry_radius"
+                handoff_r_hat = float(r_hat)
+                break
+            return _result_dict(
+                stop_reason="blocked",
+                handoff_trigger="none",
+                handoff_odom_radius=None,
+                odom_steps=odom_steps,
+                visual_steps=coarse_steps,
+                coarse_steps=coarse_steps,
+                fine_steps=0,
+                breadcrumbs_stored=num_crumbs,
+            )
+
+    assert handoff_r_hat is not None
+    _mark_event(
+        agent,
+        "handoff_event",
+        {"trigger": handoff_trigger, "odom_radius_m": handoff_r_hat},
+    )
+    _set_phase(agent, "fine_homing" if coarse_steps > 0 else "visual_homing")
+    fine_tracker = _ActionTracker(agent)
+    fine_reason = _run_visual_controller(
+        fine_tracker,
+        home_rgb,
+        scorer=scorer,
+        controller=controller,
+        step_distance=step_distance,
+        match_threshold=match_threshold,
+    )
+    fine_steps = fine_tracker.steps
+
+    return _result_dict(
+        stop_reason=fine_reason,
+        handoff_trigger=handoff_trigger,
+        handoff_odom_radius=handoff_r_hat,
+        odom_steps=odom_steps,
+        visual_steps=coarse_steps + fine_steps,
+        coarse_steps=coarse_steps,
+        fine_steps=fine_steps,
+        coarse_switch_reason="lazy_breadcrumb_handoff" if coarse_steps > 0 else None,
+        breadcrumbs_stored=num_crumbs,
+    )
