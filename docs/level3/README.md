@@ -139,18 +139,21 @@ Combining **Method 6** (fast beeline Compass-PI shortcut + 1-shot `vector` homin
 
 [Interactive 4-Terrain Minimal Grid (HTML)](terrains_showcase/comparison.html)
 
-## Scaling to the Breaking Point: `12 m → 36 m` Arenas & `7 m → 28 m` Routes
+## Long-Range Desert-Ant Scaling: `12 m → 36 m` Arenas & `7 m → 28 m` Routes
 
-To find the exact physical and representational limits of `odom_lazy_hybrid`, we scaled the cluttered arena up to **`36 m × 36 m` (`108` pillars)** and the meandering outbound foraging path up to **`28.0 m` (`140` steps, `~11.5 m` Euclidean displacement from home)** across 48 held-out episodes per tier (`scenes 600..611`, `moderate` + `heavy` noise, `clean` + `combined`, `3°` compass jitter):
+In `18 m – 36 m` cluttered arenas (`54 – 108` pillars, `12 m – 28 m` outbound walks), pure shortcut dead-reckoning accumulates `1.17 m – 2.19 m` of pedometer drift — outside the nest's `~1.0 m` visual catchment basin (`39.6%` success at `36 m`). Adding the two long-range survival mechanisms of real *Cataglyphis* and *Melophorus* desert ants restores high success all the way to `36 m`:
+
+1. **Route-Corridor Visual Re-Anchoring (`> 4.2 m` turnaround):** Follows spaced outbound corridor breadcrumbs (`~1.65 m` intervals) and periodically locks onto familiar route snapshots (`~2.75 m` intervals plus inner nest-approach crumbs `W_2, W_1`) with an incremental-drift sanity gate (`<= 1.75 m`) to reset accumulated pedometer drift without perceptual-aliasing jumps.
+2. ***Cataglyphis* Systematic Expanding Search Spiral (`search_spiral`):** Whenever fine visual homing at `(0, 0)` does not confirm a true nest match, sweeps outward from `(0, 0)` in an Archimedean spiral (`0.42 m → 3.00 m`) monitoring `home_rgb` and inner breadcrumbs `W_1, W_2` until intersecting the nest's catchment basin.
 
 ![Scaling limits showcase (12m to 36m arenas, 7m to 28m routes)](scaling_limits_showcase/comparison.gif)
 
-| Scale Tier | Arena & Pillars | Outbound Route | Mean Euclidean Disp. | Mean Compass-PI Drift at Turnaround | Success Rate (`48` eps) | Median Error | 90th-Percentile (`P90`) Error | Mean Homing Steps | Minimal Replay |
+| Scale Tier | Arena & Pillars | Outbound Route | Turnaround Drift | Shortcut Only Success | **+ Corridor Re-Anchor & Search Spiral** | **Median Error** | **`P90` Error** | **Scene 604 (`heavy`+`combined`)** | Minimal Replay |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **Tier 1: `12m \| 7m Route`** | `12 m × 12 m`, `36` pillars | `7.0 m` (`35` steps) | `3.58 m` | `0.55 m` | **91.7%** (`44/48`) | **0.060 m** | **0.145 m** | `63.0` | [GIF](scaling_limits_showcase/12m/comparison.gif) · [HTML](scaling_limits_showcase/12m/comparison.html) |
-| **Tier 2: `18m \| 12m Route`** | `18 m × 18 m`, `54` pillars | `12.0 m` (`60` steps) | `5.63 m` | `1.17 m` | **58.3%** (`28/48`) | **0.122 m** | `1.868 m` | `152.7` | [GIF](scaling_limits_showcase/18m/comparison.gif) · [HTML](scaling_limits_showcase/18m/comparison.html) |
-| **Tier 3: `24m \| 18m Route`** | `24 m × 24 m`, `72` pillars | `18.0 m` (`90` steps) | `7.87 m` | `1.28 m` | **66.7%** (`32/48`) | **0.100 m** | `2.487 m` | `163.9` | [GIF](scaling_limits_showcase/24m/comparison.gif) · [HTML](scaling_limits_showcase/24m/comparison.html) |
-| **Tier 4: `36m \| 28m Route`** | `36 m × 36 m`, `108` pillars | `28.0 m` (`140` steps) | `11.49 m` | `2.19 m` | **39.6%** (`19/48`) | `1.175 m` | `2.582 m` | `215.8` | [GIF](scaling_limits_showcase/36m/comparison.gif) · [HTML](scaling_limits_showcase/36m/comparison.html) |
+| **Tier 1: `12m \| 7m Route`** | `12 m × 12 m`, `36` pillars | `7.0 m` (`35` steps) | `0.55 m` | 91.7% (`0.060 m`) | **89.6%** (`43/48`) | **0.058 m** | `0.371 m` | **0.035 m** | [GIF](scaling_limits_showcase/12m/comparison.gif) · [HTML](scaling_limits_showcase/12m/comparison.html) |
+| **Tier 2: `18m \| 12m Route`** | `18 m × 18 m`, `54` pillars | `12.0 m` (`60` steps) | `1.17 m` | 58.3% (`P90 1.87 m`) | **87.5%** (`42/48`) | **0.082 m** | **0.231 m** | **0.112 m** | [GIF](scaling_limits_showcase/18m/comparison.gif) · [HTML](scaling_limits_showcase/18m/comparison.html) |
+| **Tier 3: `24m \| 18m Route`** | `24 m × 24 m`, `72` pillars | `18.0 m` (`90` steps) | `1.28 m` | 66.7% (`P90 2.49 m`) | **93.8%** (`45/48`) | **0.084 m** | **0.189 m** | **0.013 m** | [GIF](scaling_limits_showcase/24m/comparison.gif) · [HTML](scaling_limits_showcase/24m/comparison.html) |
+| **Tier 4: `36m \| 28m Route`** | `36 m × 36 m`, `108` pillars | `28.0 m` (`140` steps) | `2.19 m` | 39.6% (`Med 1.18 m`) | **83.3%** (`40/48`) | **0.083 m** | `2.342 m` | **0.012 m** | [GIF](scaling_limits_showcase/36m/comparison.gif) · [HTML](scaling_limits_showcase/36m/comparison.html) |
 
 [Interactive Scaling-Limits Minimal Grid (HTML)](scaling_limits_showcase/comparison.html)
 

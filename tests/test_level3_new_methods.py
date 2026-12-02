@@ -333,3 +333,32 @@ def test_lazy_hybrid_return_and_minimal_grid(tmp_path: Path):
     assert Path(grid_out["gif"]).is_file()
     assert Path(grid_out["png"]).is_file()
     assert Path(grid_out["html"]).is_file()
+
+
+def test_lazy_hybrid_corridor_reanchor_and_search_spiral():
+    from ant_homing.level3.controllers import lazy_hybrid_return
+
+    def _cluttered_catchment_scorer(cur_rgb: np.ndarray, ref_rgb: np.ndarray) -> float:
+        # Outside a 0.55 m local catchment radius, perceptual aliasing flattens the gradient
+        d2 = _true_distance_sq_scorer(cur_rgb, ref_rgb)
+        return float(d2) if d2 <= 0.30 else 0.35
+
+    # Agent thinks it is at (0, 0), but true pose is 1.15 m off due to long-range drift
+    breadcrumbs = [
+        ((0.0, 0.0), _synthetic_rgb(0.0, 0.0)),
+        ((0.45, 0.0), _synthetic_rgb(0.45, 0.0)),
+    ]
+    drifted_agent = StrictBreadcrumbAgent(1.15, 0.25, odom_offset_x=-1.15, odom_offset_y=-0.25)
+    res = lazy_hybrid_return(
+        drifted_agent,
+        breadcrumbs,
+        scorer=_cluttered_catchment_scorer,
+        familiar_threshold=0.08,
+        handoff_radius=0.25,
+        controller="simplex",
+        step_distance=0.15,
+        match_threshold=0.005,
+    )
+    assert "search_spiral" in drifted_agent.phases_by_step
+    assert res["visual_steps"] > 0
+    assert drifted_agent.true_radius() < 0.20

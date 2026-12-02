@@ -21,6 +21,7 @@ PHASE_COLORS = {
     "outbound": "#2563eb",
     "odometry_return": "#7c3aed",
     "coarse_homing": "#0891b2",
+    "search_spiral": "#d97706",
     "fine_homing": "#059669",
     "visual_homing": "#15916c",
     "homing": "#15916c",
@@ -138,6 +139,8 @@ def _phase_label(
         return "Outbound: leaving home"
     if phase == "odometry_return":
         return "Odometry Return: dead-reckoning toward (0, 0)"
+    if phase == "search_spiral":
+        return "Systematic Search Spiral: sweeping for nest catchment"
     if phase == "coarse_homing":
         return (
             "Coarse Visual Homing (InfoNCE): reversing probe"

@@ -390,12 +390,17 @@ class _Level3EpisodeRecorder:
             raise _BudgetExhausted
         raw = self._sensor.step(motion)
         if self.compass_pi:
-            ds = hypot(raw.odometry.x - self._prev_raw_ox, raw.odometry.y - self._prev_raw_oy)
+            odx = float(raw.odometry.x) - self._prev_raw_ox
+            ody = float(raw.odometry.y) - self._prev_raw_oy
             self._prev_raw_ox = float(raw.odometry.x)
             self._prev_raw_oy = float(raw.odometry.y)
-            sign = -1.0 if motion.forward < 0.0 else 1.0
-            self._cpi_x += sign * ds * cos(raw.compass_heading)
-            self._cpi_y += sign * ds * sin(raw.compass_heading)
+            ds = (
+                0.0
+                if raw.collision
+                else (odx * cos(raw.odometry.yaw) + ody * sin(raw.odometry.yaw))
+            )
+            self._cpi_x += ds * cos(raw.compass_heading)
+            self._cpi_y += ds * sin(raw.compass_heading)
         obs = self._shift_obs(raw)
         self.last_observation = obs
         self.last_rgb = obs.rgb.copy()
@@ -598,7 +603,11 @@ def run_level3_episode(
                     ]
 
             pre_outbound_path = recorder.path_length
-            max_crumbs = max(4, (len(route) + 2) // 3)
+            max_crumbs = (
+                max(4, len(route))
+                if strategy == "odom_lazy_hybrid"
+                else max(4, (len(route) + 2) // 3)
+            )
             for motion in route:
                 obs = recorder.step(motion)
                 if obs.collision:
@@ -746,7 +755,7 @@ def run_level3_episode(
         visual_steps = sum(
             1
             for rec in action_records
-            if rec["phase"] in {"visual_homing", "coarse_homing", "fine_homing"}
+            if rec["phase"] in {"visual_homing", "coarse_homing", "fine_homing", "search_spiral"}
         )
         homing_actions = sum(1 for rec in action_records if rec["phase"] != "outbound")
 
