@@ -15,7 +15,7 @@ import numpy as np
 
 from ..level2 import controllers as _level2_controllers
 from ..level2.controllers import klinotaxis_home, probe4_home
-from ..navigation import AgentInterface, ImageScorer
+from ..navigation import AgentInterface, ImageScorer, _turn_to
 from ..simulation import Motion, Observation
 
 VALID_CONTROLLERS = ("probe4", "klinotaxis", "tropotaxis", "simplex", "vector")
@@ -30,10 +30,6 @@ HANDOFF_TRIGGERS = (
 
 class _CoarseStepCapReached(Exception):
     """Raised locally when coarse visual homing reaches ``max_coarse_steps``."""
-
-
-def _turn_to(heading: float, target: float) -> float:
-    return float((target - heading + pi) % (2.0 * pi) - pi)
 
 
 def _set_phase(agent: AgentInterface, phase: str) -> None:

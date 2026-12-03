@@ -15,7 +15,7 @@ from ..level1 import infonce
 from ..level1.evaluation import paired_scene_interval
 from ..level1.pixels import normalized_image_distance
 from ..level2.conditions import CONDITIONS, PerturbedAgent, load_calibrated_thresholds
-from ..navigation import AgentInterface, ImageScorer, _BudgetExhausted
+from ..navigation import AgentInterface, ImageScorer, _BudgetExhausted, _turn_to
 from ..simulation import Arena, Motion, NoiseConfig, Observation, Pose, SimConfig, _angle
 from .controllers import (
     VALID_CONTROLLERS,
@@ -84,10 +84,6 @@ NEURAL_STRATEGIES: frozenset[str] = frozenset(
         "odom_lazy_hybrid",
     }
 )
-
-
-def _turn_to(heading: float, target: float) -> float:
-    return float((target - heading + pi) % (2.0 * pi) - pi)
 
 
 @lru_cache(maxsize=4)

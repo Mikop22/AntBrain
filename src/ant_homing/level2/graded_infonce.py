@@ -27,12 +27,10 @@ from torch.nn import functional as F
 
 from ..artifacts import provenance, write_json
 from ..level1.data import CONDITIONS, _perturb
+from ..level1.infonce import DESCRIPTOR_DIM, IMAGE_SHAPE, TEMPERATURE, _validate_images
 from ..simulation import CAMERA_CONVENTION, Arena, Pose, SimConfig
 
 NAME = "graded_infonce"
-DESCRIPTOR_DIM = 64
-TEMPERATURE = 0.1
-IMAGE_SHAPE = (3, 32, 128)
 FORMAT_VERSION = 1
 MODELS_DIR = Path(__file__).resolve().parents[3] / "models" / "level2"
 DEFAULT_TRAIN_SCENES = tuple(range(24))
@@ -159,17 +157,6 @@ class GradedInfoNCEEncoder(nn.Module):
 def build_model() -> GradedInfoNCEEncoder:
     """Construct the 43,388-parameter circular azimuthal CNN encoder."""
     return GradedInfoNCEEncoder()
-
-
-def _validate_images(images: torch.Tensor) -> None:
-    if not isinstance(images, torch.Tensor):
-        raise TypeError("Images must be a torch tensor")
-    if images.ndim != 4 or tuple(images.shape[1:]) != IMAGE_SHAPE or len(images) == 0:
-        raise ValueError("Expected a nonempty image batch with shape (N, 3, 32, 128)")
-    if not images.is_floating_point():
-        raise TypeError("Images must be floating point values on [0, 1]")
-    if not bool(torch.isfinite(images).all()) or bool((images < 0).any() | (images > 1).any()):
-        raise ValueError("Images must contain finite values on [0, 1]")
 
 
 def encode(model: nn.Module, images: torch.Tensor) -> torch.Tensor:

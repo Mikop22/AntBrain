@@ -423,6 +423,11 @@ def _summarize_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _controller_step_distance(controller: str, probe4: float, klinotaxis: float) -> float:
+    """Step length used by a controller; only klinotaxis takes the shorter weave step."""
+    return float(klinotaxis if controller == "klinotaxis" else probe4)
+
+
 def evaluate_homing_benchmark(
     *,
     scene_seeds: Sequence[int] = DEFAULT_TEST_SCENES,
@@ -600,10 +605,8 @@ def evaluate_homing_benchmark(
                             ).generate_state(1)[0]
                         )
                         for m, ctrl, sr, cond in cell_keys:
-                            step_dist = (
-                                float(klinotaxis_step_distance)
-                                if ctrl == "klinotaxis"
-                                else float(probe4_step_distance)
+                            step_dist = _controller_step_distance(
+                                ctrl, probe4_step_distance, klinotaxis_step_distance
                             )
                             ep = _execute_homing_episode(
                                 arena,
@@ -663,9 +666,7 @@ def evaluate_homing_benchmark(
                     s_summary["mean_path_length_m"]
                 )
 
-        step_dist = (
-            float(probe4_step_distance) if ctrl == "probe4" else float(klinotaxis_step_distance)
-        )
+        step_dist = _controller_step_distance(ctrl, probe4_step_distance, klinotaxis_step_distance)
         cells_report.append(
             {
                 "method": m,
