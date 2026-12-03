@@ -1,4 +1,4 @@
-"""Unit tests for Level 2 azimuth_vector and new forward-only homing controllers."""
+"""Tests for the azimuthal vector network and the forward-only Level 2 controllers."""
 
 from __future__ import annotations
 
@@ -235,7 +235,7 @@ def test_vector_home_forward_only_adaptive_steps_and_arena_homing() -> None:
 
 
 @pytest.mark.parametrize("ctrl_fn", [tropotaxis_home, simplex_home, vector_home])
-def test_new_controllers_handle_blocked_invalid_and_bad_params(ctrl_fn) -> None:
+def test_forward_controllers_handle_blocked_invalid_and_bad_params(ctrl_fn) -> None:
     ref = np.zeros((32, 128, 3), dtype=np.uint8)
     trapped = _BowlSensorAgent(all_blocked=True)
     assert (

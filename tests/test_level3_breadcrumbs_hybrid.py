@@ -1,4 +1,4 @@
-"""Tests for Level 3 multi-snapshot breadcrumb homing and all 5 local movement controllers."""
+"""Tests for Level 3 breadcrumb, learning-walk and lazy-hybrid homing."""
 
 from __future__ import annotations
 
