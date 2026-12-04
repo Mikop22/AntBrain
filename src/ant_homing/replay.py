@@ -17,9 +17,11 @@ from PIL import Image, ImageDraw, ImageFont
 from .simulation import Arena, SimConfig
 
 PHASE_COLORS = {
+    "learning_walk": "#db2777",
     "outbound": "#2563eb",
     "odometry_return": "#7c3aed",
     "coarse_homing": "#0891b2",
+    "search_spiral": "#d97706",
     "fine_homing": "#059669",
     "visual_homing": "#15916c",
     "homing": "#15916c",
@@ -129,12 +131,16 @@ def _phase_label(
         return "Coarse-to-Fine Switch: starting 0.10 m pixel vernier homing"
     phase = record["phase"]
     reversing = bool(action and action["forward"] < 0)
+    if phase == "learning_walk":
+        return "Learning Walk (PI -> Vision): calibrating azimuthal home vector"
     if phase == "outbound":
         if summary.get("strategy"):
             return "Outbound Foraging: following meandering route"
         return "Outbound: leaving home"
     if phase == "odometry_return":
         return "Odometry Return: dead-reckoning toward (0, 0)"
+    if phase == "search_spiral":
+        return "Systematic Search Spiral: sweeping for nest catchment"
     if phase == "coarse_homing":
         return (
             "Coarse Visual Homing (InfoNCE): reversing probe"
@@ -163,6 +169,72 @@ def _draw_diamond(
 ) -> None:
     pts = [(x, y - radius), (x + radius, y), (x, y + radius), (x - radius, y)]
     draw.polygon(pts, fill=fill, outline=outline)
+
+
+def _ant_scale(arena_size: float, tile_size: float) -> float:
+    """Compute ant sprite scale proportional to the arena's projected pillar width."""
+    px_per_m = tile_size / (2.0 * tan(radians(32)) * arena_size * 0.95)
+    # Physical ant body length ~ 0.14 m (~8.5 units in sprite coordinates)
+    return float(np.clip(px_per_m * 0.14 / 8.5, 0.36, 0.95))
+
+
+def _draw_ant(
+    draw: ImageDraw.ImageDraw,
+    x: float,
+    y: float,
+    yaw: float,
+    *,
+    scale: float = 0.65,
+    step: int = 0,
+) -> None:
+    """Draw a top-down articulated ant sprite proportional to the physical pillars."""
+    c = cos(yaw)
+    s = sin(yaw)
+
+    def to_screen(lx: float, ly: float) -> tuple[float, float]:
+        return (
+            x + (lx * c - ly * s) * scale,
+            y - (lx * s + ly * c) * scale,
+        )
+
+    # 6 articulated legs with alternating gait swing
+    for side in (-1.0, 1.0):
+        for row_idx, (bx, tx, ty) in enumerate(
+            ((-1.6, -5.0, 4.6), (0.4, 0.4, 5.4), (2.2, 4.8, 4.4))
+        ):
+            swing = 0.7 * sin(step * 0.9 + (row_idx + (0 if side > 0 else 1)) * 3.14159)
+            base_pt = to_screen(bx, side * 1.1)
+            knee_pt = to_screen((bx + tx) * 0.5 + swing * 0.4, side * (ty * 0.65))
+            foot_pt = to_screen(tx + swing, side * ty)
+            draw.line([base_pt, knee_pt, foot_pt], fill="#1c1008", width=1)
+
+    # 2 antennae extending from head
+    for side in (-1.0, 1.0):
+        h_base = to_screen(4.5, side * 1.0)
+        a_mid = to_screen(6.6, side * 2.1)
+        a_tip = to_screen(8.2, side * 3.4)
+        draw.line([h_base, a_mid, a_tip], fill="#2b1709", width=1)
+
+    # Abdomen (gaster), thorax, and head segments with subtle light halo for contrast
+    for lx, r, fill_col in (
+        (-4.1, 2.7, "#1f130c"),
+        (0.0, 1.8, "#2e190d"),
+        (3.5, 2.0, "#3d2010"),
+    ):
+        sx, sy = to_screen(lx, 0.0)
+        rr = max(0.8, r * scale)
+        draw.ellipse(
+            (sx - rr - 0.5, sy - rr - 0.5, sx + rr + 0.5, sy + rr + 0.5),
+            fill="#f8fafc",
+        )
+    for lx, r, fill_col in (
+        (-4.1, 2.7, "#1f130c"),
+        (0.0, 1.8, "#2e190d"),
+        (3.5, 2.0, "#3d2010"),
+    ):
+        sx, sy = to_screen(lx, 0.0)
+        rr = max(0.8, r * scale)
+        draw.ellipse((sx - rr, sy - rr, sx + rr, sy + rr), fill=fill_col)
 
 
 def _clean_showcase_frame(
@@ -335,11 +407,13 @@ def render_replay_composites(
             csx, csy = world_point(trail[coarse_switch_idx])
             _draw_diamond(draw, csx, csy, 6, fill="#0284c7")
         if overview_frames is None:
-            draw.ellipse((px - 7, py - 7, px + 7, py + 7), fill="#ffad32", outline="white", width=2)
-            draw.line(
-                (px, py, px + 20 * cos(pose["yaw"]), py - 20 * sin(pose["yaw"])),
-                fill="#ffad32",
-                width=3,
+            _draw_ant(
+                draw,
+                px,
+                py,
+                float(pose.get("yaw", 0.0)),
+                scale=_ant_scale(config.arena_size, 520.0),
+                step=index,
             )
         if ideal:
             draw.text(
@@ -367,7 +441,7 @@ def render_replay_composites(
             (24, 692),
             "Dark ant: agent   Gold: food   Green ring: nest"
             if ideal
-            else "Orange: true agent   Amber: dead-reckoned est.   Green ring: home",
+            else "Ant: true agent   Amber: dead-reckoned est.   Green ring: home",
             font=font,
             fill="#34475e",
         )
@@ -448,9 +522,10 @@ def render_replay_composites(
         if not ideal and coarse_switch_idx is not None and index >= coarse_switch_idx:
             zcsx, zcsy = zoom(trail[coarse_switch_idx])
             _draw_diamond(draw, zcsx, zcsy, 5, fill="#0284c7")
-        for p, color in ((home, "#15916c"), (pose, "#e58b05")):
-            x, y = zoom(p)
-            draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=color)
+        hx_z, hy_z = zoom(home)
+        draw.ellipse((hx_z - 5, hy_z - 5, hx_z + 5, hy_z + 5), fill="#15916c")
+        px_z, py_z = zoom(pose)
+        _draw_ant(draw, px_z, py_z, float(pose.get("yaw", 0.0)), scale=1.0, step=index)
         error = hypot(pose["x"] - home["x"], pose["y"] - home["y"])
         odom_r = hypot(record["odometry"]["x"], record["odometry"]["y"])
         readout = (
@@ -684,7 +759,14 @@ def write_strategy_comparison(
                 cpx, cpy = pt(recs[c_idx]["true_pose"])
                 _draw_diamond(draw, cpx, cpy, 4, fill="#0284c7")
             ax, ay = pt(pose)
-            draw.ellipse((ax - 4, ay - 4, ax + 4, ay + 4), fill="#f97316", outline="white")
+            _draw_ant(
+                draw,
+                ax,
+                ay,
+                float(pose.get("yaw", 0.0)),
+                scale=_ant_scale(config.arena_size, 250.0),
+                step=step_idx,
+            )
 
             # Current panorama strip (280x44)
             pano = Image.fromarray(ep_frames[step_idx]).resize((280, 44), Image.Resampling.NEAREST)
@@ -781,6 +863,148 @@ document.getElementById('back').onclick=()=>{{pause();show(i-1)}};
 document.getElementById('next').onclick=()=>{{pause();show(i+1)}};
 show(frames.length-1);</script></html>"""
     html_path.write_text(comp_html, encoding="utf-8")
+    return {
+        "gif": str(gif_path),
+        "png": str(png_path),
+        "html": str(html_path),
+    }
+
+
+def write_minimal_grid(
+    episodes: Mapping[str, dict],
+    output: Path,
+    *,
+    cols: int = 2,
+    tile_size: int = 340,
+    max_frames: int = 68,
+) -> dict[str, str]:
+    """Render an ultra-minimal, low-text multi-terrain or multi-strategy GIF, PNG, and HTML."""
+    if not episodes:
+        raise ValueError("Require at least one episode")
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    names = list(episodes.keys())
+
+    configs: dict[str, SimConfig] = {}
+    backgrounds: dict[str, Image.Image] = {}
+
+    for name, ep in episodes.items():
+        cfg = SimConfig(**ep["summary"]["config"])
+        configs[name] = cfg
+        with Arena(cfg) as arena:
+            backgrounds[name] = Image.fromarray(arena.render_overhead(size=tile_size))
+
+    max_len = max(len(ep["trajectory"]) for ep in episodes.values())
+    num_frames = min(max_len, max(2, max_frames))
+    progress_grid = np.linspace(0.0, 1.0, num_frames)
+
+    cols = max(1, min(cols, len(names)))
+    rows_grid = int(np.ceil(len(names) / cols))
+    pano_h = 42
+    gap = 10
+    pad = 10
+    tile_w = tile_size
+    tile_h = tile_size + 4 + pano_h
+    canvas_w = pad * 2 + cols * tile_w + (cols - 1) * gap
+    canvas_h = pad * 2 + rows_grid * tile_h + (rows_grid - 1) * gap
+
+    pill_font = ImageFont.load_default(size=13)
+    gif_frames: list[Image.Image] = []
+
+    for frac in progress_grid:
+        canvas = Image.new("RGB", (canvas_w, canvas_h), "#0f172a")
+        draw = ImageDraw.Draw(canvas)
+
+        for idx_name, name in enumerate(names):
+            ep = episodes[name]
+            cfg = configs[name]
+            recs = ep["trajectory"]
+            ep_frames = ep["frames"]
+            step_idx = min(len(recs) - 1, round(float(frac) * (len(recs) - 1)))
+            rec = recs[step_idx]
+            pose = rec["true_pose"]
+            home = recs[0]["true_pose"]
+
+            r_col = idx_name % cols
+            r_row = idx_name // cols
+            tx = pad + r_col * (tile_w + gap)
+            ty = pad + r_row * (tile_h + gap)
+
+            canvas.paste(backgrounds[name], (tx, ty))
+
+            def pt(p, _tx=tx, _ty=ty, _asize=cfg.arena_size):
+                px, py = project_overhead(p["x"], p["y"], _asize, tile_size)
+                return _tx + px, _ty + py
+
+            hx, hy = pt(home)
+            draw.ellipse((hx - 5, hy - 5, hx + 5, hy + 5), outline="#10b981", width=2)
+            ax, ay = pt(pose)
+            _draw_ant(
+                draw,
+                ax,
+                ay,
+                float(pose.get("yaw", 0.0)),
+                scale=_ant_scale(cfg.arena_size, float(tile_size)),
+                step=step_idx,
+            )
+
+            # Tiny top-left label pill & top-right distance pill
+            err = hypot(pose["x"] - home["x"], pose["y"] - home["y"])
+            label_w = max(56, len(name) * 8 + 14)
+            draw.rounded_rectangle(
+                (tx + 8, ty + 8, tx + 8 + label_w, ty + 28),
+                radius=5,
+                fill="#0f172a",
+            )
+            draw.text((tx + 14, ty + 10), name, font=pill_font, fill="#f8fafc")
+
+            dist_txt = f"{err:.2f}m"
+            dist_col = "#34d399" if err <= 0.25 else "#f8fafc"
+            draw.rounded_rectangle(
+                (tx + tile_w - 64, ty + 8, tx + tile_w - 8, ty + 28),
+                radius=5,
+                fill="#0f172a",
+            )
+            draw.text((tx + tile_w - 58, ty + 10), dist_txt, font=pill_font, fill=dist_col)
+
+            pano = Image.fromarray(ep_frames[step_idx]).resize(
+                (tile_w, pano_h), Image.Resampling.NEAREST
+            )
+            canvas.paste(pano, (tx, ty + tile_size + 4))
+
+        gif_frames.append(canvas)
+
+    durations = [140] * len(gif_frames)
+    durations[-1] = 1800
+    gif_path = output / "comparison.gif"
+    png_path = output / "comparison.png"
+    html_path = output / "comparison.html"
+    gif_frames[-1].save(png_path)
+    gif_frames[0].save(
+        gif_path,
+        save_all=True,
+        append_images=gif_frames[1:],
+        duration=durations,
+        loop=0,
+    )
+
+    encoded_frames = json.dumps([_encode(f) for f in gif_frames])
+    min_html = f"""<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><title>AntBrain</title>
+<style>body{{font:14px system-ui;background:#0f172a;color:#e2e8f0;max-width:960px;margin:16px auto;padding:0 10px}}
+nav{{display:flex;gap:8px;align-items:center;margin-bottom:8px}}
+input{{flex:1}}button{{font:inherit;padding:4px 12px;border-radius:5px;border:1px solid #334155;background:#1e293b;color:#f8fafc;cursor:pointer}}
+img{{width:100%;border-radius:8px;display:block}}</style>
+<nav><button id="play">Play</button><input id="seek" type="range" min="0" value="0"></nav>
+<img id="frame" alt="Replay">
+<script>const frames={encoded_frames};let i=0,timer=null;const img=document.getElementById('frame'),seek=document.getElementById('seek'),play=document.getElementById('play');seek.max=frames.length-1;
+function show(n){{i=Math.max(0,Math.min(frames.length-1,n));img.src='data:image/webp;base64,'+frames[i];seek.value=i}}
+function pause(){{clearTimeout(timer);timer=null;play.textContent='Play'}}
+function step(){{timer=setTimeout(()=>{{if(i===frames.length-1){{pause();return}}show(i+1);step()}},140)}}
+play.onclick=()=>{{if(timer){{pause();return}}if(i===frames.length-1)show(0);play.textContent='Pause';step()}};
+seek.oninput=()=>{{pause();show(Number(seek.value))}};
+show(frames.length-1);</script></html>"""
+    html_path.write_text(min_html, encoding="utf-8")
     return {
         "gif": str(gif_path),
         "png": str(png_path),

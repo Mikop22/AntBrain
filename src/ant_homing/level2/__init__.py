@@ -1,11 +1,21 @@
-"""Level 2 catchment-basin analysis, forward-only klinotaxis, and closed-loop homing."""
+"""Level 2 catchment-basin analysis, forward-only controllers, and closed-loop homing."""
 
 from __future__ import annotations
 
 import importlib
 from typing import Any
 
-from . import catchment, conditions, controllers, homing
+from . import azimuth_vector, catchment, conditions, controllers, homing
+from .azimuth_vector import (
+    AzimuthalVectorNet,
+    analytical_home_vector,
+    collect_learning_walk_pairs,
+    compute_azimuth_profile,
+    default_vector_checkpoint,
+    execute_learning_walk,
+    load_vector_checkpoint,
+    load_vector_predictor,
+)
 from .catchment import DEFAULT_RADII_M, DEFAULT_TEST_SCENES, run_catchment_sweep
 from .conditions import (
     CONDITIONS,
@@ -14,7 +24,14 @@ from .conditions import (
     load_calibrated_thresholds,
     shift_panorama_yaw,
 )
-from .controllers import CONTROLLERS, klinotaxis_home, probe4_home
+from .controllers import (
+    CONTROLLERS,
+    klinotaxis_home,
+    probe4_home,
+    simplex_home,
+    tropotaxis_home,
+    vector_home,
+)
 from .homing import (
     DEFAULT_START_RADII_M,
     DEFAULT_THRESHOLD_SCALE,
@@ -32,20 +49,32 @@ __all__ = [
     "DEFAULT_TEST_SCENES",
     "DEFAULT_THRESHOLD_SCALE",
     "STOP_RULES",
+    "AzimuthalVectorNet",
     "PerturbedAgent",
+    "analytical_home_vector",
     "apply_appearance",
+    "azimuth_vector",
     "catchment",
+    "collect_learning_walk_pairs",
+    "compute_azimuth_profile",
     "conditions",
     "controllers",
+    "default_vector_checkpoint",
     "evaluate_homing_benchmark",
+    "execute_learning_walk",
     "homing",
     "klinotaxis_home",
     "load_calibrated_thresholds",
+    "load_vector_checkpoint",
+    "load_vector_predictor",
     "off_grid_bearing",
     "probe4_home",
     "run_catchment_sweep",
     "run_homing_episode",
     "shift_panorama_yaw",
+    "simplex_home",
+    "tropotaxis_home",
+    "vector_home",
 ]
 
 

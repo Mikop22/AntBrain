@@ -15,10 +15,10 @@ from typing import Any
 
 import numpy as np
 
+from ..level1.data import CONDITIONS
 from ..navigation import AgentInterface
 from ..simulation import Motion, Observation, _angle
 
-CONDITIONS = ("clean", "exposure", "occlusion", "combined")
 DEFAULT_LEVEL1_MANIFEST = (
     Path(__file__).resolve().parents[3] / "models" / "level1" / "manifest.json"
 )

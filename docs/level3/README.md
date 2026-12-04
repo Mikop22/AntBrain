@@ -27,63 +27,94 @@ Level 3 tests whether visual homing can fix the endpoint error that builds up in
 | `odom_norm_early` | Same as `odom_norm`, plus an early handoff when normalized-pixel familiarity reaches 0.35× the calibrated threshold. |
 | `odom_infonce` | Odometry with an early handoff on InfoNCE familiarity (0.45× threshold), then InfoNCE visual homing. |
 | `odom_coarse_fine` | Odometry, then coarse InfoNCE descent (switches at 0.25× threshold or after 36 steps), then fine normalized-pixel docking at 0.10 m steps. |
-| `odom_graded_infonce` | Odometry with an early handoff on Level 2.5 graded InfoNCE (0.90× threshold), then graded-descriptor visual homing. |
+| `odom_graded_infonce` | Odometry with an early handoff on graded InfoNCE (0.90× threshold), then graded-descriptor visual homing. |
 
 Early handoff only triggers when the dead-reckoned distance is 1.20 m or less.
 
-## Results (held-out scenes `600..611`)
+## Results (held-out scenes 600–611)
 
-There are 96 episodes per strategy: 12 scenes × noise {`moderate`, `heavy`} × condition {`clean`, `combined`} × compass std {0°, 3°}.
+Each strategy runs 96 episodes: 12 scenes × noise {`moderate`, `heavy`} × condition {`clean`, `combined`} × compass std {0°, 3°}.
 
-| Strategy | Success | Mean error | Median error | `clean` success | `combined` success | `combined` median |
+| Strategy | Success | Mean error | Median error | `clean` | `combined` | `combined` median |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `odometry_only` | 4.2% | 1.854 m | 2.081 m | 4.2% | 4.2% | 2.085 m |
 | `visual_only_infonce` | 8.3% | 1.251 m | 1.400 m | 16.7% | 0.0% | 1.476 m |
 | `odom_norm` | 56.2% | 0.513 m | 0.155 m | 87.5% | 25.0% | 0.508 m |
-| `odom_norm_early` | 68.8% | 0.286 m | 0.131 m | **95.8%** | 41.7% | 0.304 m |
+| `odom_norm_early` | 68.8% | 0.286 m | 0.131 m | 95.8% | 41.7% | 0.304 m |
 | `odom_infonce` | 72.9% | 0.305 m | 0.133 m | 83.3% | 62.5% | 0.197 m |
 | `odom_coarse_fine` | 79.2% | 0.258 m | 0.110 m | 93.8% | 64.6% | 0.208 m |
-| `odom_graded_infonce` | **80.2%** | **0.203 m** | **0.105 m** | 93.8% | **66.7%** | **0.160 m** |
+| `odom_graded_infonce` | 80.2% | 0.203 m | 0.105 m | 93.8% | 66.7% | 0.160 m |
 
-Takeaways:
-- Neither cue works on its own. Odometry drift leaves the agent outside the success radius, and visual-only homing from about 1.6 m starts outside the visual catchment.
-- Under clean appearance, the pixel handoff variants are about as good as the neural ones.
-- Under `combined` exposure and occlusion perturbations, raw-pixel matching degrades badly. The compact 256 B neural descriptors stay reliable, and the graded encoder gives the best success rate and median error.
+Neither cue suffices alone. Odometry drift leaves the agent outside the success radius, and visual-only homing from about 1.6 m starts outside the visual catchment. Under clean appearance, pixel and neural handoffs perform similarly; under `combined` perturbations raw-pixel matching degrades sharply while the 256 B graded descriptor remains reliable.
 
-## Showcase scene replays
+## Local controllers
 
-The showcase uses scene 604, `moderate` odometry noise, the `combined` appearance condition, and a 3° compass std. Every strategy runs from the same outbound route and the same perturbation seed.
+The final visual stage can use any of five controllers (`--controller`): `probe4` (four-way out-and-back probing), `klinotaxis` (one-dimensional forward weaving), `tropotaxis` (forward-only three-point arc scan with ±0.28 rad bilateral steering), `simplex` (three-point triangular gradient estimate over recent odometry vertices) and `vector` (`AzimuthalVectorNet`, which regresses the home bearing and distance from the 32-bin azimuthal ring of the graded descriptor; `models/level2/azimuth-vector-seed-0.pt`). The vector network is trained from the agent's own noisy short-range odometry during learning walks (median angular error 10.35° clean, 13.98° combined). `odom_learning_walk` additionally performs a four-petal learning walk (0.18 m radius) at the nest before departure to fit a nest-specific calibrator. `odom_breadcrumbs_graded` stores up to three 256 B route snapshots (1,024 B with home) at 0.45 m spacing and uses them to re-anchor odometry.
 
-| Strategy | Result | Final error | GIF | Interactive replay |
-| --- | --- | ---: | --- | --- |
-| `odometry_only` | Fail | 0.367 m | [GIF](assets/odometry_only.gif) | [HTML](replays/odometry_only.html) |
-| `visual_only_infonce` | Fail | 1.582 m | [GIF](assets/visual_only_infonce.gif) | [HTML](replays/visual_only_infonce.html) |
-| `odom_norm` | Fail | 0.805 m | [GIF](assets/odom_norm.gif) | [HTML](replays/odom_norm.html) |
-| `odom_norm_early` | Fail | 0.805 m | [GIF](assets/odom_norm_early.gif) | [HTML](replays/odom_norm_early.html) |
-| `odom_infonce` | Pass | 0.163 m | [GIF](assets/odom_infonce.gif) | [HTML](replays/odom_infonce.html) |
-| `odom_coarse_fine` | Pass | 0.163 m | [GIF](assets/odom_coarse_fine.gif) | [HTML](replays/odom_coarse_fine.html) |
-| `odom_graded_infonce` | Pass | 0.162 m | [GIF](assets/odom_graded_infonce.gif) | [HTML](replays/odom_graded_infonce.html) |
+| Strategy | Controller | Success | Median error | Mean steps | Mean path | `clean` | `combined` | `combined` median |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `odom_graded_infonce` | `probe4` | 80.2% | 0.105 m | 64.2 | 10.23 m | 93.8% | 66.7% | 0.160 m |
+| `odom_graded_infonce` | `klinotaxis` | 55.2% | 0.223 m | 40.2 | 5.21 m | 70.8% | 39.6% | 0.285 m |
+| `odom_graded_infonce` | `tropotaxis` | 93.8% | 0.149 m | 47.4 | 5.97 m | 100.0% | 87.5% | 0.163 m |
+| `odom_graded_infonce` | `vector` | 96.9% | 0.079 m | 32.5 | 4.91 m | 95.8% | 97.9% | 0.078 m |
+| `odom_graded_infonce` | `simplex` | 96.9% | 0.145 m | 40.9 | 5.49 m | 100.0% | 93.8% | 0.175 m |
+| `odom_breadcrumbs_graded` | `probe4` | 75.0% | 0.113 m | 66.0 | 10.49 m | 91.7% | 58.3% | 0.198 m |
+| `odom_breadcrumbs_graded` | `vector` | 96.9% | 0.082 m | 33.9 | 4.95 m | 100.0% | 93.8% | 0.093 m |
+| `odom_learning_walk` | `vector` | 84.4% | 0.080 m | 56.3 | 7.82 m | 83.3% | 85.4% | 0.086 m |
 
-[Synchronized comparison (HTML)](replays/comparison.html)
+## Scaling to larger arenas
 
-Each replay shows:
-- phase labels (Outbound Foraging → Odometry Return → Handoff Point → Coarse/Fine Visual Homing);
-- the true trajectory and the dead-reckoned trajectory (amber);
-- the handoff and coarse-to-fine switch markers;
-- a strip comparing the current panorama with the home panorama.
+In a 12 m arena (32 pillars, 6.0 m outbound route, 48 held-out episodes) idiothetic path integration fails completely (0.0%, 2.93 m median error): systematic heading bias rotates the yaw estimate by 54°–90° over 30 steps. Integrating step lengths along the sky compass bounds the drift to roughly 0.4–0.9 m.
 
-The HTML replays are standalone files. Download one and open it in a browser to scrub, step, and jump between phases.
+| Method | Snapshots | Success | Median error | Mean steps | `clean` | `combined` | `combined` median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idiothetic PI + `vector` | 1 (256 B) | 0.0% | 2.930 m | 90.5 | 0.0% | 0.0% | 2.851 m |
+| Compass PI only | 0 | 4.2% | 2.131 m | 44.5 | 4.2% | 4.2% | 2.131 m |
+| Compass PI + normalized pixels (`probe4`) | 1 (49 KB) | 75.0% | 0.069 m | 94.4 | 79.2% | 70.8% | 0.083 m |
+| Compass PI + graded InfoNCE (`probe4`) | 1 (256 B) | 83.3% | 0.092 m | 95.5 | 83.3% | 83.3% | 0.087 m |
+| Compass PI + graded InfoNCE (`simplex`) | 1 (256 B) | 85.4% | 0.135 m | 80.0 | 87.5% | 83.3% | 0.138 m |
+| Compass PI + graded InfoNCE (`vector`) | 1 (256 B) | 87.5% | 0.077 m | 74.5 | 87.5% | 87.5% | 0.085 m |
+| Compass PI + route breadcrumbs + `vector` | 11 (2.8 KB) | 100.0% | 0.066 m | 112.3 | 100.0% | 100.0% | 0.091 m |
+
+## Lazy hybrid model across terrains
+
+`odom_lazy_hybrid` (`lazy_hybrid_return`) walks the direct compass-PI chord toward the origin and consults the stored breadcrumb corridor only when an interior pillar blocks the chord. It is evaluated on four terrains (48 episodes each); the last column is scene 604 (`heavy`, `combined`).
+
+![Lazy hybrid across four terrains](assets/terrains.gif)
+
+| Terrain | Arena | Route | Success | Median error | Mean steps | Scene 604 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Salt pan | 6 m, 7 pillars, open | 2.8 m | 95.8% (46/48) | 0.065 m | 21.5 | 0.210 m |
+| Scrubland | 6 m, 16 pillars, open | 3.2 m | 97.9% (47/48) | 0.074 m | 21.1 | 0.118 m |
+| Dense clutter | 8 m, 28 pillars | 4.0 m | 93.8% (45/48) | 0.061 m | 36.6 | 0.143 m |
+| Labyrinth | 12 m, 36 pillars | 7.0 m | 91.7% (44/48) | 0.060 m | 61.4 | 0.052 m |
+
+## Scaling limits (12–36 m)
+
+Beyond 18 m, pure shortcut dead reckoning accumulates 1.2–2.2 m of drift, which exceeds the nest's roughly 1 m visual catchment (39.6% success at 36 m). Two mechanisms borrowed from *Cataglyphis* and *Melophorus* restore performance:
+
+1. **Route-corridor re-anchoring.** The agent locks onto familiar corridor snapshots (about 1.65 m and 2.75 m spacing, plus inner approach crumbs) to reset accumulated drift. A 1.75 m incremental-drift gate rejects perceptual-aliasing jumps.
+2. **Systematic search spiral** (`search_spiral`). When fine homing at the origin does not confirm the nest, the agent sweeps an Archimedean spiral (0.42–3.00 m) until the nest catchment is found.
+
+![Scaling limits from 12 m to 36 m](assets/scaling-limits.gif)
+
+| Arena | Route | Turnaround drift | Shortcut only | With re-anchoring + spiral | Median error | P90 error | Scene 604 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 m, 36 pillars | 7 m | 0.55 m | 91.7% | 89.6% (43/48) | 0.058 m | 0.371 m | 0.035 m |
+| 18 m, 54 pillars | 12 m | 1.17 m | 58.3% | 87.5% (42/48) | 0.082 m | 0.231 m | 0.112 m |
+| 24 m, 72 pillars | 18 m | 1.28 m | 66.7% | 93.8% (45/48) | 0.084 m | 0.189 m | 0.013 m |
+| 36 m, 108 pillars | 28 m | 2.19 m | 39.6% | 83.3% (40/48) | 0.083 m | 2.342 m | 0.012 m |
 
 ## Reproducing
 
 ```bash
-# Showcase bundle: per-strategy replays plus comparison.{gif,png,html,json}
+# Per-strategy replays plus comparison.{gif,png,html,json}
 .venv/bin/python -m ant_homing compare --seed 604 --noise-preset moderate \
   --condition combined --compass-std-deg 3.0 --max-frames 64 --output artifacts/level3/showcase
 
-# Single-strategy replay
-.venv/bin/python -m ant_homing demo --method odom_graded_infonce --seed 604 \
-  --noise-preset moderate --condition combined --compass-std-deg 3.0 --output artifacts/level3/demo
+# Single replay (--controller {probe4,klinotaxis,tropotaxis,simplex,vector})
+.venv/bin/python -m ant_homing demo --method odom_lazy_hybrid --controller vector --seed 604 \
+  --noise-preset heavy --condition combined --compass-std-deg 3.0 --output artifacts/level3/demo
 
 # Held-out benchmark (about 10 minutes on 2 CPUs)
 OMP_NUM_THREADS=1 .venv/bin/python -m ant_homing.level3.experiment \

@@ -7,7 +7,9 @@
 ```python
 from ant_homing.simulation import Arena, Motion, NoiseConfig, Pose, SimConfig
 
-with Arena(SimConfig(seed=3, cluttered_interior=False), noise=NoiseConfig(seed=17, distance_std=0.01)) as arena:
+with Arena(
+    SimConfig(seed=3, cluttered_interior=False), noise=NoiseConfig(seed=17, distance_std=0.01)
+) as arena:
     arena.reset(Pose(0, 0, 0))
     obs = arena.step(Motion(forward=0.1, turn=0.2))
 ```

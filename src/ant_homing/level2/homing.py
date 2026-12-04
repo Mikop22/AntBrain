@@ -26,7 +26,14 @@ from .catchment import (
     sample_interior_nests,
 )
 from .conditions import CONDITIONS, PerturbedAgent, load_calibrated_thresholds
-from .controllers import CONTROLLERS, klinotaxis_home, probe4_home
+from .controllers import (
+    CONTROLLERS,
+    klinotaxis_home,
+    probe4_home,
+    simplex_home,
+    tropotaxis_home,
+    vector_home,
+)
 
 DEFAULT_START_RADII_M = (0.20, 0.35, 0.50, 0.75, 1.00, 1.25)
 STOP_RULES = ("local_min", "threshold")
@@ -184,23 +191,21 @@ def _execute_homing_episode(
     agent_iface: Any = frame_proxy if frame_proxy is not None else perturbed
 
     stop_reason = "not_started"
+    controller_fn = {
+        "probe4": probe4_home,
+        "klinotaxis": klinotaxis_home,
+        "tropotaxis": tropotaxis_home,
+        "simplex": simplex_home,
+        "vector": vector_home,
+    }[controller]
     try:
-        if controller == "probe4":
-            stop_reason = probe4_home(
-                agent_iface,
-                home_rgb,
-                scorer=backend.scorer,
-                step_distance=step_distance,
-                match_threshold=effective_threshold,
-            )
-        else:
-            stop_reason = klinotaxis_home(
-                agent_iface,
-                home_rgb,
-                scorer=backend.scorer,
-                step_distance=step_distance,
-                match_threshold=effective_threshold,
-            )
+        stop_reason = controller_fn(
+            agent_iface,
+            home_rgb,
+            scorer=backend.scorer,
+            step_distance=step_distance,
+            match_threshold=effective_threshold,
+        )
     except _BudgetExhausted:
         stop_reason = "step_limit"
 
@@ -331,7 +336,7 @@ def run_homing_episode(
         raise ValueError("start_radius_m must be finite nonnegative and start_bearing_rad finite")
 
     resolved_step = (
-        (0.15 if controller == "probe4" else 0.075)
+        (0.075 if controller == "klinotaxis" else 0.15)
         if step_distance is None
         else float(step_distance)
     )
@@ -416,6 +421,11 @@ def _summarize_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
         "reverse_actions_total": int(sum(ep["reverse_actions"] for ep in episodes)),
         "stop_reasons": dict(sorted(counts.items())),
     }
+
+
+def _controller_step_distance(controller: str, probe4: float, klinotaxis: float) -> float:
+    """Step length used by a controller; only klinotaxis takes the shorter weave step."""
+    return float(klinotaxis if controller == "klinotaxis" else probe4)
 
 
 def evaluate_homing_benchmark(
@@ -595,10 +605,8 @@ def evaluate_homing_benchmark(
                             ).generate_state(1)[0]
                         )
                         for m, ctrl, sr, cond in cell_keys:
-                            step_dist = (
-                                float(probe4_step_distance)
-                                if ctrl == "probe4"
-                                else float(klinotaxis_step_distance)
+                            step_dist = _controller_step_distance(
+                                ctrl, probe4_step_distance, klinotaxis_step_distance
                             )
                             ep = _execute_homing_episode(
                                 arena,
@@ -658,9 +666,7 @@ def evaluate_homing_benchmark(
                     s_summary["mean_path_length_m"]
                 )
 
-        step_dist = (
-            float(probe4_step_distance) if ctrl == "probe4" else float(klinotaxis_step_distance)
-        )
+        step_dist = _controller_step_distance(ctrl, probe4_step_distance, klinotaxis_step_distance)
         cells_report.append(
             {
                 "method": m,

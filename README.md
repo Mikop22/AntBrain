@@ -1,9 +1,6 @@
 # AntBrain
 
-
 ![Ant foraging around pillars, finding food and returning home](docs/assets/homing-demo.gif)
-
-[Arena overview](docs/assets/arena.png) · [Trajectory example](docs/assets/trajectory.png)
 
 ## Levels
 

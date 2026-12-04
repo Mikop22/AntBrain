@@ -24,17 +24,13 @@ from .search import (
 from .search import (
     segment_intersects as _intersects,
 )
-from .simulation import Arena, Motion, NoiseConfig, Pose, SimConfig
+from .simulation import Arena, Motion, NoiseConfig, Pose, SimConfig, _angle
 
 _HOME = Pose(-0.9, -0.6, 1.7)
 _CLEARANCE = 0.28
 _STEP = 0.055
 _TURN = 0.18
 _DT = 0.18
-
-
-def _angle(value: float) -> float:
-    return float((value + pi) % (2 * pi) - pi)
 
 
 class _Planner:
