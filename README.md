@@ -1,16 +1,15 @@
 # AntBrain
 
-![Ant foraging around pillars, finding food and returning home](docs/assets/homing-demo.gif)
+![Desert-ant hybrid homing across a 36 m cluttered arena (28 m outbound route)](docs/assets/homing-demo.gif)
 
 ## Levels
 
 | Level | Focus | Docs |
 | --- | --- | --- |
 | 1 | View-based place recognition (normalized pixels vs. 256 B InfoNCE descriptors) | [docs/level1](docs/level1/README.md) |
-| 2 / 2.5 | Visual catchment basins, closed-loop local homing, graded InfoNCE encoder | [docs/level2](docs/level2/README.md) |
+| 2 | Visual catchment basins, closed-loop local homing, graded InfoNCE encoder | [docs/level2](docs/level2/README.md) |
 | 3 | Dead reckoning combined with camera-based homing near the nest (long-range routes & terrain benchmarks) | [docs/level3](docs/level3/README.md) |
 
-![Level 3 seven-strategy comparison](docs/level3/assets/comparison.gif)
 
 Design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -28,9 +27,9 @@ bash scripts/smoke.sh artifacts/smoke
 
 ## Repository layout
 
-- `src/ant_homing/` — 3D PyBullet arena (`simulation.py`), homing controllers (`navigation.py`), foraging showcase (`showcase.py`, `search.py`), replay renderer (`replay.py`), CLI (`cli.py`), Level 1 visual models (`level1/`), Level 2 local homing and graded InfoNCE (`level2/`), and Level 3 combined navigation (`level3/`).
+- `src/ant_homing/` — 3D PyBullet arena (`simulation.py`), homing controllers (`navigation.py`), foraging showcase (`showcase.py`, `search.py`), replay renderer (`replay.py`, `replay_grids.py`), CLI (`cli.py`), Level 1 visual models (`level1/`), Level 2 local homing and graded InfoNCE (`level2/`), and Level 3 combined navigation (`level3/`).
 - `models/level1/` — Frozen InfoNCE checkpoints (`infonce-seed-{0,1,2}.pt`) and calibrated threshold manifest (`manifest.json`).
 - `models/level2/` — Graded InfoNCE checkpoints (`graded-infonce-seed-{0,1,2}.pt`) and manifest.
-- `configs/` — Arena, route, and odometry-noise configurations.
+- `configs/` — Odometry-noise configuration (`noise-mild.json`).
 - `scripts/` — Environment bootstrap (`bootstrap.sh`) and end-to-end smoke check (`smoke.sh`).
 - `tests/` — Automated test suite.
