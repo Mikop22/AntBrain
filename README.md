@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 1 | View-based place recognition (normalized pixels vs. 256 B InfoNCE descriptors) | [docs/level1](docs/level1/README.md) |
 | 2 / 2.5 | Visual catchment basins, closed-loop local homing, graded InfoNCE encoder | [docs/level2](docs/level2/README.md) |
-| 3 | Noisy path integration with a visual handoff (7 strategies, side-by-side replays) | [docs/level3](docs/level3/README.md) |
+| 3 | Dead reckoning combined with camera-based homing near the nest (long-range routes & terrain benchmarks) | [docs/level3](docs/level3/README.md) |
 
 ![Level 3 seven-strategy comparison](docs/level3/assets/comparison.gif)
 
