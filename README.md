@@ -1,6 +1,7 @@
-# AntBrain
-
-![Desert-ant hybrid homing across a 36 m cluttered arena (28 m outbound route)](docs/assets/homing-demo.gif)
+## *AntBrain* simulates how desert ants find their way back to the nest using neural networks, a rough sense of how far it has walked and less than 256 KB.
+<p align="center">
+  <img src="docs/assets/homing-demo.gif" alt="Desert-ant hybrid homing across a 36 m cluttered arena (28 m outbound route)" />
+</p>
 
 ## Levels
 
