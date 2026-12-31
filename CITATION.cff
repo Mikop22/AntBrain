@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use AntBrain in your research, please cite it using the metadata below."
+title: "Ultra-Compact Visual Memory and Self-Supervised Homing Across Cluttered 3D Terrains"
+type: software
+authors:
+  - family-names: Wilson
+    given-names: Mikhai
+    affiliation: "Department of Computer Science, Western University"
+    email: mwils338@uwo.ca
+repository-code: "https://github.com/Mikop22/AntBrain"
+url: "https://github.com/Mikop22/AntBrain"
+license: MIT
+version: 0.1.0
+date-released: "2026-12-30"
+keywords:
+  - bio-inspired-robotics
+  - visual-homing
+  - contrastive-learning
+  - path-integration
+  - self-supervised-learning
+  - micro-robotics

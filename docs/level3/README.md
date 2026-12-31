@@ -1,6 +1,6 @@
-# Level 3: combined odometry + visual homing
+# Stage 3: Combined Path Integration & Long-Range Cluttered Recovery
 
-Level 3 tests whether visual homing can fix the endpoint error that builds up in path integration. The agent forages outbound, then returns using drifting odometry and a single stored home panorama. All controllers act only through `AgentInterface` and never read `true_pose`.
+Stage 3 (`ant_homing.level3`) evaluates how visual homing and sparse route memory correct cumulative dead-reckoning drift across closed-loop foraging round trips. The agent forages outbound, then returns using drifting odometry and stored panoramic views. All controllers act exclusively through `AgentInterface` and never read `true_pose`.
 
 ![7-strategy side-by-side comparison on scene 604](assets/comparison.gif)
 
