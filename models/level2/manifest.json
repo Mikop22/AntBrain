@@ -140,6 +140,40 @@
           "val_radial_spearman": 0.9330633342352094
         }
       ]
+    },
+    "azimuth_vector": {
+      "module": "ant_homing.level2.azimuth_vector",
+      "parameter_count": 12123,
+      "model_state_bytes": 48492,
+      "hidden_channels": 24,
+      "num_bins": 32,
+      "xcorr_lags": [
+        -4,
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "supervision": "learning_walk",
+      "checkpoints": [
+        {
+          "seed": 0,
+          "encoder_seed": 0,
+          "checkpoint": "models/level2/azimuth-vector-seed-0.pt",
+          "sha256": "00faec993740ffeee7db5bd37d9b355e2d15b76e642ff7739d4b8c0a73899cb0",
+          "selected_epoch": 23,
+          "val_clean_median_deg": 10.34972858428955,
+          "val_clean_mean_cos": 0.9328480958938599,
+          "val_combined_median_deg": 13.982300758361816,
+          "val_combined_mean_cos": 0.8778606653213501,
+          "pi_teacher_median_deg": 3.244737386703491,
+          "pi_teacher_r_mae_m": 0.06812874972820282
+        }
+      ]
     }
   }
 }

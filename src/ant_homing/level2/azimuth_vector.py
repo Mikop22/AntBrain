@@ -1,4 +1,4 @@
-"""1-Shot Azimuthal Home-Vector Predictor (Idea 2).
+"""1-Shot Azimuthal Home-Vector Predictor.
 
 Predicts the 2D home-bearing unit vector ``(cos(theta_home), sin(theta_home))``
 and estimated radial distance ``r_hat`` (in meters) directly from a single pair

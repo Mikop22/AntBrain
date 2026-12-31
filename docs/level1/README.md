@@ -1,6 +1,6 @@
-# Level 1 visual-memory models
+# Stage 1: Contrastive Visual Memory & Open-Set Familiarity
 
-Level 1 evaluated visual place recognition and unfamiliar-place rejection across 44 disjoint procedural scenes (24 train, 8 validation, 12 test; 48 reference places per scene) under `clean`, `exposure`, `occlusion`, and `combined` sensor conditions.
+Stage 1 (`ant_homing.level1`) evaluates visual place recognition and open-set unfamiliar-place rejection across 44 disjoint procedural scenes (24 train, 8 validation, 12 test; 48 reference places per scene) under `clean`, `exposure`, `occlusion`, and `combined` sensor conditions.
 
 ![Appearance condition examples](data-preview.png)
 

@@ -1,4 +1,4 @@
-"""Verify the Level 2.5 GradedInfoNCE architecture, loss, and frozen checkpoints."""
+"""Verify the Level 2 GradedInfoNCE architecture, loss, and frozen checkpoints."""
 
 from __future__ import annotations
 

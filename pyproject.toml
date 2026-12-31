@@ -5,8 +5,28 @@ build-backend = "hatchling.build"
 [project]
 name = "ant-homing-sim"
 version = "0.1.0"
-description = "A reproducible 3D visual-memory navigation research sandbox"
+description = "Ultra-compact contrastive visual memory and self-supervised homing in 3D PyBullet terrains"
 readme = "README.md"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Mikhai Wilson", email = "mwils338@uwo.ca" },
+]
+keywords = [
+    "bio-inspired-robotics",
+    "visual-homing",
+    "contrastive-learning",
+    "path-integration",
+    "self-supervised-learning",
+    "pybullet",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "numpy>=1.26,<3",
@@ -14,6 +34,10 @@ dependencies = [
     "pybullet==3.2.7",
     "imageio>=2.34,<3",
 ]
+
+[project.urls]
+Repository = "https://github.com/Mikop22/AntBrain"
+Documentation = "https://github.com/Mikop22/AntBrain/blob/main/docs/ARCHITECTURE.md"
 
 [project.optional-dependencies]
 ml = ["torch==2.6.0"]

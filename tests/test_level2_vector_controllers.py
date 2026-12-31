@@ -105,12 +105,22 @@ def test_analytical_home_vector_points_toward_home_on_arena_panoramas() -> None:
 
 
 def test_azimuthal_vector_net_and_cached_predictor() -> None:
+    import hashlib
+    import json
+
     ckpt_path = default_vector_checkpoint(0)
     assert ckpt_path.is_file()
     assert 20_000 <= ckpt_path.stat().st_size <= 80_000
 
+    manifest_path = ckpt_path.parent / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    vec_entry = manifest["models"]["azimuth_vector"]
+    digest = hashlib.sha256(ckpt_path.read_bytes()).hexdigest()
+    assert vec_entry["checkpoints"][0]["sha256"] == digest
+
     net, _encoder, saved = load_vector_checkpoint(0)
     assert isinstance(net, AzimuthalVectorNet)
+    assert sum(p.numel() for p in net.parameters()) == vec_entry["parameter_count"]
     assert saved["val_metrics"]["clean_median_deg"] < 20.0
     assert saved["val_metrics"]["combined_median_deg"] < 30.0
 
